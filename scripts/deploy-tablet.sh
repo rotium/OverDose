@@ -28,6 +28,9 @@ REPO="${REPO:-rotium/OverDose}"
 DEV_BRANCH="${DEV_BRANCH:-dev}"
 TIMEOUT="${TIMEOUT:-360}"
 ASSET_URL="https://github.com/$REPO/releases/download/dev-build/overdose-dev.zip"
+# Must match the id/name the dev-release workflow stamps into dist/manifest.json.
+DEV_SKIN_ID="overdose-dev"
+DEV_SKIN_NAME="OverDose (dev)"
 
 if [ "${NO_PUSH:-}" != "1" ]; then
   SHA="$(git rev-parse --short=7 HEAD)"
@@ -65,7 +68,23 @@ CODE="$(curl -sS -o "$RESP" -w '%{http_code}' \
   -d "{\"url\":\"$ASSET_URL\"}" || echo 000)"
 
 if [ "$CODE" = "200" ] || [ "$CODE" = "201" ]; then
-  echo "✓ Done — reload the skin on the tablet to see the new build."
+  # The dev build installs under its own skin id (see the Package step in
+  # dev-release.yml), so it lands alongside the released skin rather than
+  # replacing it — which means it is not what the tablet is showing until it
+  # is made the default.
+  echo "→ Selecting '$DEV_SKIN_ID' as the active skin…"
+  SEL="$(curl -sS -o /dev/null -w '%{http_code}' \
+    -X PUT "http://$GATEWAY/api/v1/webui/skins/default" \
+    -H 'Content-Type: application/json' \
+    -d "{\"skinId\":\"$DEV_SKIN_ID\"}" || echo 000)"
+  if [ "$SEL" = "200" ]; then
+    echo "✓ Done — reload the skin on the tablet to see the new build."
+  else
+    # Non-fatal: the build is installed either way. Selecting it needs an
+    # extensions:manage token while extension-management protection is ON.
+    echo "✓ Installed, but could not select it (HTTP $SEL)." >&2
+    echo "  Pick '$DEV_SKIN_NAME' from the skin dropdown on the tablet." >&2
+  fi
 else
   echo "✗ Gateway returned HTTP $CODE:" >&2
   cat "$RESP" >&2 2>/dev/null || true

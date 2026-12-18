@@ -60,12 +60,27 @@ jobs:
       - name: Build
         run: OVERDOSE_VERSION="${{ steps.ver.outputs.version }}" npm run build
 
-      # Stamp the same version into the served manifest, then zip the dist
-      # CONTENTS (index.html at the zip root, as the gateway expects).
+      # Stamp the version AND a dev-only skin id into the served manifest, then
+      # zip the dist CONTENTS (index.html at the zip root, as the gateway expects).
+      #
+      # The id must differ from the released skin's. Gateway 0.9.x refuses to let
+      # one source replace a skin id provided by another, and `overdose` is listed
+      # in Decaid's own skin_sources.json, so that id is permanently bundled and
+      # installable only from `github_release:rotium/OverDose`. A URL install of
+      # `overdose` is refused on every gateway, uninstalling first included.
+      #
+      # Under `overdose-dev` there is no conflict, and the dev build installs
+      # alongside the released one instead of replacing it — both appear in the
+      # skin dropdown. Note this gives the dev skin its own origin, so its
+      # localStorage (display prefs, autoStopMode) starts empty; the library and
+      # shared config still come from the gateway's `overdose` KV namespace,
+      # which is keyed in app code and not by skin id.
       - name: Package
         run: |
           set -euo pipefail
-          jq --arg v "${{ steps.ver.outputs.version }}" '.version = $v' dist/manifest.json > dist/manifest.tmp
+          jq --arg v "${{ steps.ver.outputs.version }}" \
+            '.version = $v | .id = "overdose-dev" | .name = "OverDose (dev)"' \
+            dist/manifest.json > dist/manifest.tmp
           mv dist/manifest.tmp dist/manifest.json
           ( cd dist && zip -r ../overdose-dev.zip . )
 
