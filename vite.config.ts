@@ -1,5 +1,6 @@
 import { defineConfig } from 'vite';
 import solid from 'vite-plugin-solid';
+import { isFromDevPage, type DevProxyRequest } from './src/devProxyGuard';
 
 // Build-time env, read defensively (this project has no @types/node).
 const env =
@@ -19,7 +20,8 @@ const GIT_COMMIT = env.GIT_COMMIT ?? 'dev';
 const APP_VERSION = env.OVERDOSE_VERSION ?? '0.0.dev';
 
 /**
- * Strip `Origin` from proxied requests, and forward only the dev page's own.
+ * Gateway proxy for the dev server: forward only the dev page's own requests,
+ * and strip their `Origin`.
  *
  * Gateway 0.9.x answers a browser only from origins it serves itself — the
  * skin page, the API port, the docs port. A dev server is none of those, so
@@ -27,11 +29,13 @@ const APP_VERSION = env.OVERDOSE_VERSION ?? '0.0.dev';
  * 403 and the app sits on the "Can't reach the gateway" dialog. Removing the
  * header makes the request reach the device as a same-origin one.
  *
- * The allow-check is the security half and is not optional. Without it the
- * proxy would launder requests from any other page open in the same browser,
- * handing that page the machine. Matching against this request's own `Host`
- * means it tracks whatever address the dev server is reachable on — localhost,
- * or the LAN address `--host` exposes — with nothing to keep in sync.
+ * The allow-check (`isFromDevPage`) is the security half and is not optional:
+ * without it the proxy would launder requests from any other page open in the
+ * same browser, handing that page the machine. It runs in `bypass`, before
+ * anything is forwarded, for HTTP and WebSocket requests alike; a refused
+ * request gets Vite's plain 404 and never reaches the gateway. See
+ * `src/devProxyGuard.ts` for the rules and why `Host` must be an IP or
+ * localhost.
  *
  * Only `Origin` is removed. `Referer` and `Sec-Fetch-*` must survive: they are
  * how the device tells our proxied request from one another site started, and
@@ -39,33 +43,19 @@ const APP_VERSION = env.OVERDOSE_VERSION ?? '0.0.dev';
  * admitted. See "Connect to Gateway During Development" in decaid's
  * doc/Skins.md.
  */
-const forwardDevPageOnly = (proxy: {
+const devPageOnly = (request: DevProxyRequest) =>
+  isFromDevPage(request) ? undefined : false;
+
+const stripOrigin = (proxy: {
   on(
-    event: string,
-    listener: (
-      proxyRequest: { removeHeader(name: string): void; destroy(): void },
-      request: { headers: Record<string, string | string[] | undefined> },
-    ) => void,
+    event: 'proxyReq' | 'proxyReqWs',
+    listener: (proxyRequest: { removeHeader(name: string): void }) => void,
   ): void;
 }) => {
-  const forward = (
-    proxyRequest: { removeHeader(name: string): void; destroy(): void },
-    request: { headers: Record<string, string | string[] | undefined> },
-  ) => {
-    const origin = request.headers.origin;
-    const host = request.headers.host;
-    const fromDevPage =
-      typeof origin === 'string' &&
-      typeof host === 'string' &&
-      (origin === `http://${host}` || origin === `https://${host}`);
-    if (origin !== undefined && !fromDevPage) {
-      proxyRequest.destroy();
-      return;
-    }
+  const strip = (proxyRequest: { removeHeader(name: string): void }) =>
     proxyRequest.removeHeader('origin');
-  };
-  proxy.on('proxyReq', forward);
-  proxy.on('proxyReqWs', forward);
+  proxy.on('proxyReq', strip);
+  proxy.on('proxyReqWs', strip);
 };
 
 export default defineConfig({
@@ -80,13 +70,15 @@ export default defineConfig({
       '/api': {
         target: `http://${GATEWAY_HOST}`,
         changeOrigin: true,
-        configure: forwardDevPageOnly,
+        bypass: devPageOnly,
+        configure: stripOrigin,
       },
       '/ws': {
         target: `ws://${GATEWAY_HOST}`,
         ws: true,
         changeOrigin: true,
-        configure: forwardDevPageOnly,
+        bypass: devPageOnly,
+        configure: stripOrigin,
       },
     },
   },

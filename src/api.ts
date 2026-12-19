@@ -193,12 +193,16 @@ export interface WorkflowSnapshot {
  * `annotations.enjoyment` above 10 with 400, and its schema-6 migration
  * rescaled stored ratings above 10 down to 0–10. So every shot read and write
  * in this module converts at the boundary and nothing above it changes.
+ * Gateways older than 0.8.7 are not supported.
  *
- * A stored value above 10 can only be a 0–100 rating a pre-0.8.7 gateway still
- * holds (no migration ran), so it is taken as-is rather than multiplied.
+ * Known, accepted ambiguity: a rating saved on the old 0–100 scale at 10 or
+ * below was left alone by that migration (it only rescales values above 10),
+ * so it now reads ten times too high — an old 8 shows as 80. Decaid's own data
+ * has the same ambiguity and nothing tells those rows apart; the presets make
+ * such low ratings rare.
  */
 export const enjoymentFromGateway = (v: number): number =>
-  v > 10 ? Math.min(v, 100) : v * 10;
+  Math.min(Math.max(v, 0), 10) * 10;
 
 /** 0–100 UI rating → Decaid's 0–10, one decimal (75 → 7.5). */
 export const enjoymentToGateway = (v: number): number =>

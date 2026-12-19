@@ -4,6 +4,8 @@
 #   1. push your current commit to the `dev` branch  → fires the Dev release Action
 #   2. wait for that Action to publish the build      → polls the public release
 #   3. tell the gateway to install it                 → POST install/url
+#   4. if the tablet isn't already serving the dev skin, switch it there
+#      (set default + restart the skin server)
 #
 #   TABLET=192.168.3.95:8080 npm run deploy:tablet
 #
@@ -71,19 +73,38 @@ if [ "$CODE" = "200" ] || [ "$CODE" = "201" ]; then
   # The dev build installs under its own skin id (see the Package step in
   # dev-release.yml), so it lands alongside the released skin rather than
   # replacing it — which means it is not what the tablet is showing until it
-  # is made the default.
-  echo "→ Selecting '$DEV_SKIN_ID' as the active skin…"
-  SEL="$(curl -sS -o /dev/null -w '%{http_code}' \
-    -X PUT "http://$GATEWAY/api/v1/webui/skins/default" \
-    -H 'Content-Type: application/json' \
-    -d "{\"skinId\":\"$DEV_SKIN_ID\"}" || echo 000)"
-  if [ "$SEL" = "200" ]; then
+  # is made the default AND the skin server is restarted: Decaid reads the
+  # default only when that server starts (decaid doc/Skins.md, "To switch
+  # skins"). Once the dev skin is the one being served, later deploys replace
+  # it in place and a reload is enough.
+  CURRENT="$(curl -sS "http://$GATEWAY/api/v1/webui/skins/default" 2>/dev/null \
+    | python3 -c 'import sys,json; print(json.load(sys.stdin).get("id",""))' 2>/dev/null || true)"
+  if [ "$CURRENT" = "$DEV_SKIN_ID" ]; then
     echo "✓ Done — reload the skin on the tablet to see the new build."
   else
-    # Non-fatal: the build is installed either way. Selecting it needs an
-    # extensions:manage token while extension-management protection is ON.
-    echo "✓ Installed, but could not select it (HTTP $SEL)." >&2
-    echo "  Pick '$DEV_SKIN_NAME' from the skin dropdown on the tablet." >&2
+    echo "→ Switching the tablet from '${CURRENT:-unknown}' to '$DEV_SKIN_ID'…"
+    # webui_call METHOD PATH [BODY] → prints the HTTP status (000 on no answer).
+    webui_call() {
+      curl -sS -o /dev/null -w '%{http_code}' -X "$1" "http://$GATEWAY/api/v1/webui/$2" \
+        -H 'Content-Type: application/json' ${3:+-d "$3"} || echo 000
+    }
+    SEL="$(webui_call PUT skins/default "{\"skinId\":\"$DEV_SKIN_ID\"}")"
+    STOP=skipped START=skipped
+    if [ "$SEL" = "200" ]; then
+      STOP="$(webui_call POST server/stop)"
+      [ "$STOP" = "200" ] && START="$(webui_call POST server/start)"
+    fi
+    if [ "$SEL" = "200" ] && [ "$STOP" = "200" ] && [ "$START" = "200" ]; then
+      echo "✓ Done — the tablet now serves '$DEV_SKIN_NAME'. Reload the skin on the tablet if it doesn't switch on its own."
+    else
+      # Non-fatal: the build is installed either way. These three calls need an
+      # extensions:manage token while extension-management protection is ON.
+      echo "✓ Installed, but could not switch to it (set default: HTTP $SEL, stop: $STOP, start: $START)." >&2
+      if [ "$STOP" = "200" ] && [ "$START" != "200" ]; then
+        echo "  ⚠ The skin server was stopped and did not restart: restart the gateway app on the tablet." >&2
+      fi
+      echo "  Pick '$DEV_SKIN_NAME' from the skin dropdown on the tablet." >&2
+    fi
   fi
 else
   echo "✗ Gateway returned HTTP $CODE:" >&2
