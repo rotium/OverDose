@@ -63,13 +63,12 @@ describe('api', () => {
       expect(enjoymentToGateway(-5)).toBe(0);
     });
 
-    it('enjoymentFromGateway scales 0–10 up, and keeps legacy 0–100 values', () => {
+    it('enjoymentFromGateway scales 0–10 up and clamps', () => {
       expect(enjoymentFromGateway(0)).toBe(0);
       expect(enjoymentFromGateway(7.5)).toBe(75);
       expect(enjoymentFromGateway(10)).toBe(100);
-      // A pre-0.8.7 gateway never migrated, so it can still hold 0–100.
-      expect(enjoymentFromGateway(80)).toBe(80);
-      expect(enjoymentFromGateway(250)).toBe(100);
+      expect(enjoymentFromGateway(80)).toBe(100);
+      expect(enjoymentFromGateway(-1)).toBe(0);
     });
 
     it('shotsLatest, shotById and shotsList return ratings on the UI scale', async () => {
