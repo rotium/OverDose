@@ -12,10 +12,12 @@
  */
 
 export const TRACE_COLOR = {
-  pressure: '#3b82f6', // blue
-  flow: '#f59e0b', // amber
+  // Pressure green / flow blue mirror the DE1 group head controller's ring,
+  // which shows live pressure and flow during a shot as green and blue LEDs.
+  pressure: '#22c55e', // green
+  flow: '#3b82f6', // blue
   weightFlow: '#a855f7', // purple
-  weight: '#22c55e', // green
+  weight: '#f59e0b', // amber
   mixTemperature: '#ef4444', // red
 } as const;
 

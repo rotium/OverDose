@@ -2603,11 +2603,11 @@ html {
 }
 
 .profile-preview__chart-swatch--pressure {
-  background: #3b82f6;
+  background: #22c55e;
 }
 
 .profile-preview__chart-swatch--flow {
-  background: #f59e0b;
+  background: #3b82f6;
 }
 
 .profile-preview__chart-swatch--temperature {
