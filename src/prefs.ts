@@ -61,21 +61,98 @@ export const DEFAULT_TRACE_VISIBILITY: TraceVisibility = {
 };
 
 /**
- * Profile-curve step markers. Independent of the live-chart `steps` trace flag
- * above — that one is legend-toggleable per shot; these govern the static
- * profile curve. Split full-size preview from the compact brew-prep thumbnail
- * because the thumbnail is glanceable and its dividers add noise there.
- *
- *  - `STEPS`           — full-size preview: dashed dividers + per-boundary
- *                        times (and name chips, gated by `STEP_NAMES`). On.
- *  - `STEP_NAMES`      — draw the step-name chips on the full-size preview.
- *                        On. No effect when `STEPS` is off (or in thumbnails,
- *                        which never draw names).
- *  - `STEPS_THUMBNAIL` — dividers on the compact brew-prep thumbnail. Off.
+ * Step dividers on the compact brew-prep profile thumbnail. Off — the
+ * thumbnail is glanceable and dividers add noise there.
  */
-export const DEFAULT_PROFILE_CHART_STEPS = true;
-export const DEFAULT_PROFILE_CHART_STEP_NAMES = true;
 export const DEFAULT_PROFILE_CHART_STEPS_THUMBNAIL = false;
+
+/**
+ * Full-size profile chart (the profile picker's preview). Each field picks how
+ * one part of the chart is drawn; see `profile/rulesChart.ts`. Local display
+ * prefs (per device), not gateway-shared.
+ *
+ *  - `width`       — step column widths: `compressed` (each step's max time
+ *                    ^ 0.65, so long steps shrink but short ones stay short)
+ *                    or `time` (true time).
+ *  - `lanes`       — pressure and flow on one `shared` 0–12 scale, or in
+ *                    `separate` lanes with their own scales.
+ *  - `repeat`      — when following steps share the same exit, limit or
+ *                    target: label it `once`, on `each` step, or `none` (no
+ *                    exit/limit labels at all; the marks still draw).
+ *  - `exits`       — pressure/flow exit rules as tinted `zones`, dashed
+ *                    `lines`, or `off`.
+ *  - `limits`      — limiter as a `hatch`ed cap, a `dotted` line, or `off`.
+ *  - `temperature` — a `line` on the ÷10 scale, a number `row`, or `off`.
+ *  - `axis`        — `grid` and scale, or `minimal` (targets written on
+ *                    their lines).
+ *  - `timeRow`     — each step's max time under the chart.
+ *  - `rulesRow`    — each step's own weight/volume rules under that.
+ *  - `shotTarget`  — "shot stops at …" (the profile's target weight/volume).
+ */
+export interface ProfileChartOptions {
+  width: 'compressed' | 'time';
+  lanes: 'shared' | 'separate';
+  repeat: 'once' | 'each' | 'none';
+  exits: 'zones' | 'lines' | 'off';
+  limits: 'hatch' | 'dotted' | 'off';
+  temperature: 'line' | 'row' | 'off';
+  axis: 'grid' | 'minimal';
+  timeRow: boolean;
+  rulesRow: boolean;
+  shotTarget: boolean;
+}
+
+export const DEFAULT_PROFILE_CHART: ProfileChartOptions = {
+  width: 'compressed',
+  lanes: 'shared',
+  repeat: 'once',
+  exits: 'zones',
+  limits: 'hatch',
+  temperature: 'line',
+  axis: 'grid',
+  timeRow: true,
+  rulesRow: true,
+  shotTarget: true,
+};
+
+/** Allowed values of each choice field, in display order (default first). */
+export const PROFILE_CHART_CHOICES = {
+  width: ['compressed', 'time'],
+  lanes: ['shared', 'separate'],
+  repeat: ['once', 'each', 'none'],
+  exits: ['zones', 'lines', 'off'],
+  limits: ['hatch', 'dotted', 'off'],
+  temperature: ['line', 'row', 'off'],
+  axis: ['grid', 'minimal'],
+} as const satisfies {
+  [K in keyof ProfileChartOptions]?: readonly ProfileChartOptions[K][];
+};
+
+/** Rebuild options from a stored blob: unknown or invalid fields fall back to
+ *  their defaults, so an older or hand-edited blob can never break the chart. */
+export const sanitizeProfileChart = (raw: unknown): ProfileChartOptions => {
+  const src = (raw && typeof raw === 'object' ? raw : {}) as Record<string, unknown>;
+  const out: ProfileChartOptions = { ...DEFAULT_PROFILE_CHART };
+  for (const [k, allowed] of Object.entries(PROFILE_CHART_CHOICES)) {
+    const v = src[k];
+    if ((allowed as readonly unknown[]).includes(v)) {
+      (out as unknown as Record<string, unknown>)[k] = v;
+    }
+  }
+  for (const k of ['timeRow', 'rulesRow', 'shotTarget'] as const) {
+    if (typeof src[k] === 'boolean') out[k] = src[k] as boolean;
+  }
+  return out;
+};
+
+/**
+ * Step list under the profile picker's chart: `name` (name and max time),
+ * `rules` (adds the step's target and every rule that can end it), or `full`
+ * (adds jump/ramp, temperature and limiter). Default `rules`.
+ */
+export type ProfileStepList = 'name' | 'rules' | 'full';
+export const PROFILE_STEP_LISTS: readonly ProfileStepList[] = ['name', 'rules', 'full'];
+export const DEFAULT_PROFILE_STEP_LIST: ProfileStepList = 'rules';
 
 /**
  * Order of the recipe tiles on the Home picker:

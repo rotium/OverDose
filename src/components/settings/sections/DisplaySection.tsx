@@ -1,6 +1,12 @@
 import { For, type Component } from 'solid-js';
 import { useUserPrefs } from '../../../UserPrefsContext';
-import type { ChartSmoothing, TraceVisibility, WaterUnit } from '../../../prefs';
+import type {
+  ChartSmoothing,
+  ProfileChartOptions,
+  ProfileStepList,
+  TraceVisibility,
+  WaterUnit,
+} from '../../../prefs';
 
 const WATER_UNIT_OPTIONS: { value: WaterUnit; label: string }[] = [
   { value: 'mL', label: 'mL' },
@@ -22,6 +28,36 @@ const TRACE_OPTIONS: { key: keyof TraceVisibility; label: string }[] = [
   { key: 'mixTemp', label: 'Mix temp' },
   { key: 'targets', label: 'Targets' },
   { key: 'steps', label: 'Step boundaries' },
+];
+
+type ChoiceKey = Exclude<keyof ProfileChartOptions, 'timeRow' | 'rulesRow' | 'shotTarget'>;
+
+/** Profile-chart choices, in display order (default first, as in
+ *  `PROFILE_CHART_CHOICES`). */
+const PROFILE_CHART_FIELDS: {
+  key: ChoiceKey;
+  label: string;
+  options: { value: string; label: string }[];
+}[] = [
+  { key: 'width', label: 'Column width', options: [{ value: 'compressed', label: 'Compressed' }, { value: 'time', label: 'True time' }] },
+  { key: 'lanes', label: 'Pressure and flow', options: [{ value: 'shared', label: 'Shared lane' }, { value: 'separate', label: 'Separate lanes' }] },
+  { key: 'repeat', label: 'Same exit, limit or target on following steps', options: [{ value: 'once', label: 'Print once' }, { value: 'each', label: 'Every step' }, { value: 'none', label: 'None' }] },
+  { key: 'exits', label: 'Exit rules', options: [{ value: 'zones', label: 'Zones' }, { value: 'lines', label: 'Dashed lines' }, { value: 'off', label: 'Off' }] },
+  { key: 'limits', label: 'Limits', options: [{ value: 'hatch', label: 'Hatched cap' }, { value: 'dotted', label: 'Dotted line' }, { value: 'off', label: 'Off' }] },
+  { key: 'temperature', label: 'Temperature', options: [{ value: 'line', label: 'Line' }, { value: 'row', label: 'Number row' }, { value: 'off', label: 'Off' }] },
+  { key: 'axis', label: 'Axis', options: [{ value: 'grid', label: 'Grid and scale' }, { value: 'minimal', label: 'Minimal, values on lines' }] },
+];
+
+const PROFILE_CHART_ROWS: { key: 'timeRow' | 'rulesRow' | 'shotTarget'; label: string }[] = [
+  { key: 'timeRow', label: 'Max time row' },
+  { key: 'rulesRow', label: 'Weight and volume row' },
+  { key: 'shotTarget', label: 'Shot stops at' },
+];
+
+const STEP_LIST_OPTIONS: { value: ProfileStepList; label: string }[] = [
+  { value: 'name', label: 'Name and time' },
+  { value: 'rules', label: 'With rules' },
+  { value: 'full', label: 'Full detail' },
 ];
 
 /**
@@ -114,31 +150,73 @@ export const DisplaySection: Component = () => {
             Profile chart
           </h3>
 
+          <For each={PROFILE_CHART_FIELDS}>
+            {(field) => (
+              <div class="settings-field settings-field--stack">
+                <span class="settings-field__label">{field.label}</span>
+                <div class="settings-radio-row" role="radiogroup" aria-label={field.label}>
+                  <For each={field.options}>
+                    {(opt) => (
+                      <label class="settings-radio">
+                        <input
+                          type="radio"
+                          name={`profile-chart-${field.key}`}
+                          value={opt.value}
+                          checked={prefs.profileChart()[field.key] === opt.value}
+                          onChange={() =>
+                            prefs.setProfileChartOption(
+                              field.key,
+                              opt.value as ProfileChartOptions[typeof field.key],
+                            )
+                          }
+                        />
+                        <span>{opt.label}</span>
+                      </label>
+                    )}
+                  </For>
+                </div>
+              </div>
+            )}
+          </For>
+
           <div class="settings-field settings-field--stack">
-            <span class="settings-field__label">Full-size preview</span>
-            <label class="settings-checkbox">
-              <input
-                type="checkbox"
-                data-testid="pref-profile-chart-steps"
-                checked={prefs.profileChartSteps()}
-                onChange={(e) =>
-                  prefs.setProfileChartSteps(e.currentTarget.checked)
-                }
-              />
-              <span>Show step boundaries</span>
-            </label>
-            <label class="settings-checkbox">
-              <input
-                type="checkbox"
-                data-testid="pref-profile-chart-step-names"
-                checked={prefs.profileChartStepNames()}
-                disabled={!prefs.profileChartSteps()}
-                onChange={(e) =>
-                  prefs.setProfileChartStepNames(e.currentTarget.checked)
-                }
-              />
-              <span>Show step names</span>
-            </label>
+            <span class="settings-field__label">Rows under the chart</span>
+            <div class="settings-checkbox-grid">
+              <For each={PROFILE_CHART_ROWS}>
+                {(row) => (
+                  <label class="settings-checkbox">
+                    <input
+                      type="checkbox"
+                      checked={prefs.profileChart()[row.key]}
+                      onChange={(e) =>
+                        prefs.setProfileChartOption(row.key, e.currentTarget.checked)
+                      }
+                    />
+                    <span>{row.label}</span>
+                  </label>
+                )}
+              </For>
+            </div>
+          </div>
+
+          <div class="settings-field settings-field--stack">
+            <span class="settings-field__label">Step list</span>
+            <div class="settings-radio-row" role="radiogroup" aria-label="Step list">
+              <For each={STEP_LIST_OPTIONS}>
+                {(opt) => (
+                  <label class="settings-radio">
+                    <input
+                      type="radio"
+                      name="profile-step-list"
+                      value={opt.value}
+                      checked={prefs.profileStepList() === opt.value}
+                      onChange={() => prefs.setProfileStepList(opt.value)}
+                    />
+                    <span>{opt.label}</span>
+                  </label>
+                )}
+              </For>
+            </div>
           </div>
 
           <div class="settings-field settings-field--stack">

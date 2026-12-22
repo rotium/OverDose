@@ -2639,8 +2639,9 @@ html {
 }
 
 .profile-preview__step {
-  display: flex;
-  justify-content: space-between;
+  display: grid;
+  grid-template-columns: 1.7em 1fr auto;
+  column-gap: 0.25rem;
   font-size: 0.85rem;
   color: var(--fg);
   padding: 0.25rem 0;
@@ -2651,9 +2652,86 @@ html {
   border-bottom: none;
 }
 
+.profile-preview__step-num {
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  color: var(--muted);
+}
+
+/* Number and name match the chart's step-name colours: green pressure, blue flow. */
+.profile-preview__step[data-kind='pressure'] :is(.profile-preview__step-num, .profile-preview__step-name) {
+  color: #7ee2a2;
+}
+
+.profile-preview__step[data-kind='flow'] :is(.profile-preview__step-num, .profile-preview__step-name) {
+  color: #9cc2ff;
+}
+
+.profile-preview__step-main {
+  min-width: 0;
+}
+
+.profile-preview__step-action,
+.profile-preview__step-until {
+  color: #aaa;
+}
+
+.profile-preview__step-until {
+  font-size: 0.8125rem;
+}
+
 .profile-preview__step-time {
   color: var(--muted);
   font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+/* "max 12 s": a rule can end the step sooner, so the time is a maximum. */
+.profile-preview__step-time[data-early] {
+  color: #bbb;
+}
+
+.profile-preview__step-head {
+  display: flex;
+  justify-content: space-between;
+  gap: 0.75rem;
+}
+
+.profile-preview__scale-tag {
+  font-size: 0.7rem;
+  color: #cfe0ff;
+  background: #22344d;
+  border-radius: 4px;
+  padding: 0 0.25rem;
+  margin-left: 0.2rem;
+  vertical-align: 1px;
+}
+
+.profile-preview__step--shot {
+  display: block;
+  border-top: 1px solid var(--border-strong);
+  margin-top: 0.25rem;
+  padding-top: 0.45rem;
+}
+
+/* Step-rules chart (profile picker). Drawn at the container's pixel width. */
+.profile-rules-chart {
+  width: 100%;
+  min-width: 0;
+}
+
+.profile-rules-chart svg {
+  display: block;
+  max-width: 100%;
+  height: auto;
+}
+
+/* Keeps labels readable where they cross lines or zones. */
+.profile-rules-chart__halo {
+  paint-order: stroke;
+  stroke: var(--bg-elev);
+  stroke-width: 3px;
+  stroke-linejoin: round;
 }
 
 /* ─── Routine editor ─────────────────────────────────────────────── */

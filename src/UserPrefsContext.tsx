@@ -26,9 +26,12 @@ import {
   DEFAULT_STEAM_PURGE_STRATEGY,
   DEFAULT_STEAM_TARGET_TEMP,
   DEFAULT_TRACE_VISIBILITY,
-  DEFAULT_PROFILE_CHART_STEPS,
-  DEFAULT_PROFILE_CHART_STEP_NAMES,
   DEFAULT_PROFILE_CHART_STEPS_THUMBNAIL,
+  DEFAULT_PROFILE_STEP_LIST,
+  PROFILE_STEP_LISTS,
+  sanitizeProfileChart,
+  type ProfileChartOptions,
+  type ProfileStepList,
   DEFAULT_RECIPE_SORT_MODE,
   DEFAULT_WATER_UNIT,
   type AutoStopMode,
@@ -105,8 +108,8 @@ interface PersistedPrefs {
   waterWarnMm?: number;
   chartSmoothing?: ChartSmoothing;
   traceVisibility?: TraceVisibility;
-  profileChartSteps?: boolean;
-  profileChartStepNames?: boolean;
+  profileChart?: Partial<ProfileChartOptions>;
+  profileStepList?: ProfileStepList;
   profileChartStepsThumbnail?: boolean;
   recipeSortMode?: RecipeSortMode;
   showSteamFlowSlider?: boolean;
@@ -142,15 +145,17 @@ export interface UserPrefsContextValue {
   setRecipeSortMode: (m: RecipeSortMode) => void;
   /** Update a single trace flag without rebuilding the whole object inline. */
   setTraceVisible: (k: keyof TraceVisibility, v: boolean) => void;
-  /** Whether the full-size profile-preview chart draws its step boundaries
-   *  (dividers + times). Independent of the live-chart `steps` trace flag.
-   *  Default on. */
-  profileChartSteps: Accessor<boolean>;
-  setProfileChartSteps: (v: boolean) => void;
-  /** Whether the full-size profile-preview chart draws step-name chips. No
-   *  effect when `profileChartSteps` is off. Default on. */
-  profileChartStepNames: Accessor<boolean>;
-  setProfileChartStepNames: (v: boolean) => void;
+  /** How the full-size profile chart (profile picker) is drawn. See
+   *  {@link ProfileChartOptions}. */
+  profileChart: Accessor<ProfileChartOptions>;
+  /** Update a single profile-chart option. */
+  setProfileChartOption: <K extends keyof ProfileChartOptions>(
+    k: K,
+    v: ProfileChartOptions[K],
+  ) => void;
+  /** Detail level of the step list under the profile picker's chart. */
+  profileStepList: Accessor<ProfileStepList>;
+  setProfileStepList: (v: ProfileStepList) => void;
   /** Whether the compact brew-prep profile thumbnail draws step dividers.
    *  Default off — the thumbnail is glanceable and dividers add noise. */
   profileChartStepsThumbnail: Accessor<boolean>;
@@ -273,13 +278,14 @@ export const UserPrefsProvider: Component<UserPrefsProviderProps> = (p) => {
     // (e.g. `steps`) take their default rather than reading as undefined/off.
     { ...DEFAULT_TRACE_VISIBILITY, ...initial.traceVisibility },
   );
-  const [profileChartSteps, setProfileChartSteps] = createSignal<boolean>(
-    initial.profileChartSteps ?? DEFAULT_PROFILE_CHART_STEPS,
+  const [profileChart, setProfileChart] = createSignal<ProfileChartOptions>(
+    sanitizeProfileChart(initial.profileChart),
   );
-  const [profileChartStepNames, setProfileChartStepNames] =
-    createSignal<boolean>(
-      initial.profileChartStepNames ?? DEFAULT_PROFILE_CHART_STEP_NAMES,
-    );
+  const [profileStepList, setProfileStepList] = createSignal<ProfileStepList>(
+    PROFILE_STEP_LISTS.includes(initial.profileStepList as ProfileStepList)
+      ? (initial.profileStepList as ProfileStepList)
+      : DEFAULT_PROFILE_STEP_LIST,
+  );
   const [profileChartStepsThumbnail, setProfileChartStepsThumbnail] =
     createSignal<boolean>(
       initial.profileChartStepsThumbnail ??
@@ -337,6 +343,10 @@ export const UserPrefsProvider: Component<UserPrefsProviderProps> = (p) => {
 
   const setTraceVisible = (k: keyof TraceVisibility, v: boolean) =>
     setTraceVisibility({ ...traceVisibility(), [k]: v });
+  const setProfileChartOption = <K extends keyof ProfileChartOptions>(
+    k: K,
+    v: ProfileChartOptions[K],
+  ) => setProfileChart({ ...profileChart(), [k]: v });
 
   // Persist on any change. The first run is a no-op write of the same content
   // we just hydrated — harmless and avoids a special-case "skip first" guard.
@@ -346,8 +356,8 @@ export const UserPrefsProvider: Component<UserPrefsProviderProps> = (p) => {
       waterWarnMm: waterWarnMm(),
       chartSmoothing: chartSmoothing(),
       traceVisibility: traceVisibility(),
-      profileChartSteps: profileChartSteps(),
-      profileChartStepNames: profileChartStepNames(),
+      profileChart: profileChart(),
+      profileStepList: profileStepList(),
       profileChartStepsThumbnail: profileChartStepsThumbnail(),
       recipeSortMode: recipeSortMode(),
       showSteamFlowSlider: showSteamFlowSlider(),
@@ -519,10 +529,10 @@ export const UserPrefsProvider: Component<UserPrefsProviderProps> = (p) => {
     traceVisibility,
     setTraceVisibility,
     setTraceVisible,
-    profileChartSteps,
-    setProfileChartSteps,
-    profileChartStepNames,
-    setProfileChartStepNames,
+    profileChart,
+    setProfileChartOption,
+    profileStepList,
+    setProfileStepList,
     profileChartStepsThumbnail,
     setProfileChartStepsThumbnail,
     showSteamFlowSlider,
