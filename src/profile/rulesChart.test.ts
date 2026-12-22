@@ -4,6 +4,7 @@ import {
   canEndEarly,
   parseRuleSteps,
   parseShotTargets,
+  simpleOptions,
   type ChartItem,
   type TextRole,
 } from './rulesChart';
@@ -162,6 +163,33 @@ describe('buildRulesChart', () => {
       .filter((i): i is Extract<ChartItem, { kind: 'line' }> => i.kind === 'line' && i.role === 'divider')
       .map((l) => l.x1);
     expect(narrow[1]! - narrow[0]!).toBeCloseTo(8, 0);
+  });
+
+  it('simple view: no rules or temperature numbers; time, shot target and temp line stay', () => {
+    const { items } = buildRulesChart(steps, TARGETS, simpleOptions(opts()), 1000);
+    for (const role of ['exit', 'limit', 'rules', 'temp'] as const) expect(texts(items, role)).toEqual([]);
+    expect(count(items, (i) => i.kind === 'hatch' || (i.kind === 'rect' && i.role === 'zone'))).toBe(0);
+    expect(count(items, (i) => i.kind === 'line' && (i.role === 'exit' || i.role === 'limit'))).toBe(0);
+    expect(texts(items, 'time')).toEqual(['≤12 s', '≤6 s', '≤20 s', '30 s']);
+    expect(texts(items, 'shot')).toHaveLength(1);
+    expect(count(items, (i) => i.kind === 'poly' && i.role === 'temperature')).toBe(1);
+    // Settings still decide the rows it keeps.
+    const off = buildRulesChart(steps, TARGETS, simpleOptions(opts({ timeRow: false, shotTarget: false })), 1000).items;
+    expect(texts(off, 'time')).toEqual([]);
+    expect(texts(off, 'shot')).toEqual([]);
+  });
+
+  it('corner: keeps the top-left corner free, even with the minimal axis', () => {
+    const one = parseRuleSteps([{ name: 'Pour', pump: 'pressure', pressure: 9, seconds: 30 }]);
+    const header = (o: ProfileChartOptions & { corner?: boolean }) =>
+      buildRulesChart(one, TARGETS, o, 600).items.find(
+        (i): i is Extract<ChartItem, { kind: 'rect' }> => i.kind === 'rect' && i.role === 'header',
+      )!;
+    // One name row is 20 px tall; with the corner, at least two rows (32 px).
+    expect(header(opts()).h + 4).toBe(20);
+    expect(header({ ...opts(), corner: true }).h + 4).toBe(32);
+    // Minimal axis: the plot moves right of the 26 px corner.
+    expect(header({ ...opts({ axis: 'minimal' }), corner: true }).x).toBeGreaterThanOrEqual(26);
   });
 
   it('every step keeps a name, even with many narrow steps', () => {

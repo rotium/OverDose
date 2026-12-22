@@ -2716,8 +2716,37 @@ html {
 
 /* Step-rules chart (profile picker). Drawn at the container's pixel width. */
 .profile-rules-chart {
+  position: relative;
   width: 100%;
   min-width: 0;
+}
+
+/* Simple / rules switch in the chart's empty top-left corner. */
+.profile-rules-chart__corner {
+  position: absolute;
+  left: 2px;
+  top: 2px;
+  display: grid;
+  place-items: center;
+  padding: 0;
+  border: 1px solid var(--border-strong);
+  border-radius: 6px;
+  background: var(--bg-elev);
+  color: var(--muted);
+  cursor: pointer;
+}
+
+/* A bigger touch target than the 26 px it draws. */
+.profile-rules-chart__corner::before {
+  content: '';
+  position: absolute;
+  inset: -6px;
+}
+
+.profile-rules-chart__corner[aria-pressed='true'] {
+  color: #cfe0ff;
+  border-color: var(--accent);
+  background: #16243b;
 }
 
 .profile-rules-chart svg {

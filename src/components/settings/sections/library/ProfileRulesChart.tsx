@@ -1,6 +1,7 @@
 import {
   For,
   Match,
+  Show,
   Switch,
   createMemo,
   createSignal,
@@ -11,7 +12,9 @@ import {
 } from 'solid-js';
 import {
   CHART_COLOR,
+  CORNER_PX,
   buildRulesChart,
+  simpleOptions,
   type ChartItem,
   type RuleStep,
   type ShotTargets,
@@ -27,11 +30,19 @@ import type { ProfileChartOptions } from '../../../../prefs';
  * Drawn at the container's real pixel width (not scaled from a fixed
  * viewBox) so text stays at its real size and the layout can decide what
  * fits. Width comes from a ResizeObserver — event-driven, no polling.
+ *
+ * With `onRulesChange`, an icon in the chart's empty top-left corner (above
+ * the axis numbers, left of the step names) flips between the rules and the
+ * simple view; the layout keeps that corner free.
  */
 export interface ProfileRulesChartProps {
   steps: RuleStep[];
   targets: ShotTargets;
   options: ProfileChartOptions;
+  /** Show the rules (default) or the simple view. */
+  rules?: boolean;
+  /** When set, the corner icon is shown and flips `rules`. */
+  onRulesChange?: (rules: boolean) => void;
   /** Test-id root. Default "profile-rules-chart". */
   testId?: string;
 }
@@ -58,7 +69,15 @@ export const ProfileRulesChart: Component<ProfileRulesChartProps> = (p) => {
   });
 
   const chart = createMemo(() =>
-    buildRulesChart(p.steps, p.targets, p.options, width()),
+    buildRulesChart(
+      p.steps,
+      p.targets,
+      {
+        ...(p.rules === false ? simpleOptions(p.options) : p.options),
+        corner: !!p.onRulesChange,
+      },
+      width(),
+    ),
   );
 
   const render = (it: ChartItem) => (
@@ -175,6 +194,26 @@ export const ProfileRulesChart: Component<ProfileRulesChartProps> = (p) => {
         </defs>
         <For each={chart().items}>{render}</For>
       </svg>
+      <Show when={p.onRulesChange}>
+        {(onChange) => (
+          <button
+            type="button"
+            class="profile-rules-chart__corner"
+            style={{ width: `${CORNER_PX}px`, height: `${CORNER_PX}px` }}
+            aria-label="Show rules"
+            aria-pressed={p.rules !== false}
+            title={p.rules === false ? 'Show rules' : 'Hide rules'}
+            data-testid={`${testId()}-rules-toggle`}
+            onClick={() => onChange()(p.rules === false)}
+          >
+            {/* Layers: the rules are a layer over the chart. */}
+            <svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round" aria-hidden="true">
+              <path d="M8 2 14.5 5.5 8 9 1.5 5.5Z" />
+              <path d="M1.5 8.5 8 12 14.5 8.5" />
+            </svg>
+          </button>
+        )}
+      </Show>
     </div>
   );
 };

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { render as solidRender, screen } from '@solidjs/testing-library';
+import { render as solidRender, screen, fireEvent } from '@solidjs/testing-library';
 import type { JSX } from 'solid-js';
 import { ProfilePreview } from './ProfilePreview';
 import type { ProfileRecord } from '../../../../api';
@@ -246,6 +246,26 @@ describe('ProfilePreview', () => {
       const list = screen.getByTestId('profile-preview-steps');
       expect(list).toHaveTextContent('Fill · jumps to flow 8 mL/s · 93 °Cuntil');
       expect(list).toHaveTextContent('Pour · ramps to pressure 9 bar · 93 °C · flow ≤ 3.5 mL/suntil');
+    });
+
+    it('the corner icon flips the chart between rules and simple, and is remembered', () => {
+      const storage = new MemoryStorage();
+      solidRender(() => (
+        <UserPrefsProvider storage={storage}>
+          <ProfilePreview record={RULES_PROFILE} />
+        </UserPrefsProvider>
+      ));
+      const toggle = screen.getByTestId('profile-preview-chart-rules-toggle');
+      expect(toggle).toHaveAttribute('aria-pressed', 'true');
+      expect(screen.getAllByTestId('profile-preview-chart-exit')).toHaveLength(1);
+      fireEvent.click(toggle);
+      expect(toggle).toHaveAttribute('aria-pressed', 'false');
+      expect(screen.queryAllByTestId('profile-preview-chart-exit')).toHaveLength(0);
+      expect(screen.queryAllByTestId('profile-preview-chart-temp')).toHaveLength(0);
+      expect(screen.getAllByTestId('profile-preview-chart-time')).toHaveLength(3);
+      expect(JSON.parse(storage.getItem('starter-skin.prefs.v1')!).profileChartRules).toBe(false);
+      fireEvent.click(toggle);
+      expect(screen.getAllByTestId('profile-preview-chart-exit')).toHaveLength(1);
     });
 
     it('the chart shows the exit, the limit and the max times', () => {

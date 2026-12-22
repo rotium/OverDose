@@ -176,14 +176,41 @@ interface Lane {
   max: number;
 }
 
+/** Layout options: the Display settings, plus two the chart sets itself. */
+export interface ChartOptions extends ProfileChartOptions {
+  /** Write temperature values on the chart (default true). */
+  tempLabels?: boolean;
+  /** Keep the top-left corner free for a control: a left gutter even with
+   *  the minimal axis, and a header at least two name rows tall. */
+  corner?: boolean;
+}
+
+/** Corner control size in px; `corner` keeps a CORNER_PX square free. */
+export const CORNER_PX = 26;
+
+/**
+ * The simple view: the same chart with the rules hidden — no exit zones,
+ * limits or their labels, no temperature numbers (the line stays), no
+ * weight/volume row. Max time and "shot stops at" follow the settings.
+ */
+export const simpleOptions = (o: ProfileChartOptions): ChartOptions => ({
+  ...o,
+  exits: 'off',
+  limits: 'off',
+  repeat: 'none',
+  rulesRow: false,
+  temperature: o.temperature === 'off' ? 'off' : 'line',
+  tempLabels: false,
+});
+
 export const buildRulesChart = (
   steps: RuleStep[],
   targets: ShotTargets,
-  o: ProfileChartOptions,
+  o: ChartOptions,
   width: number,
 ): RulesChart => {
   const W = Math.max(240, Math.round(width));
-  const L = o.axis === 'minimal' ? 8 : 34;
+  const L = o.axis === 'minimal' ? (o.corner ? CORNER_PX + 4 : 8) : 34;
   const R = 8;
   const items: ChartItem[] = [];
   const text = (t: Omit<Extract<ChartItem, { kind: 'text' }>, 'kind'>) =>
@@ -254,7 +281,8 @@ export const buildRulesChart = (
     );
     if (numRow >= 0) place(numRow, num, 4);
   });
-  const hdr = steps.length ? 8 + Math.max(1, ...names.map((n) => n.row + 1)) * NAME_ROW : 0;
+  const nameRowsUsed = Math.max(o.corner ? 2 : 1, ...names.map((n) => n.row + 1));
+  const hdr = steps.length ? 8 + nameRowsUsed * NAME_ROW : 0;
 
   // Lanes: one shared 0–12 scale, or pressure (0–12) above flow (0–10).
   // Temperature always rides the pressure lane at ÷10.
@@ -430,7 +458,7 @@ export const buildRulesChart = (
   }
 
   // Temperature, labelled where it changes: on its line, or in its own row.
-  if (o.temperature !== 'off') {
+  if (o.temperature !== 'off' && o.tempLabels !== false) {
     let prev: number | undefined;
     let right = -1e9;
     steps.forEach((s, i) => {

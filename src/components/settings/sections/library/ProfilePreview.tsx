@@ -166,6 +166,8 @@ export const ProfilePreview: Component<ProfilePreviewProps> = (p) => {
               steps={steps()}
               targets={targets()}
               options={prefs.profileChart()}
+              rules={prefs.profileChartRules()}
+              onRulesChange={prefs.setProfileChartRules}
               testId="profile-preview-chart"
             />
             <div class="profile-preview__chart-legend" aria-hidden="true">

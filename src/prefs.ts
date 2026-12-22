@@ -154,6 +154,11 @@ export type ProfileStepList = 'name' | 'rules' | 'full';
 export const PROFILE_STEP_LISTS: readonly ProfileStepList[] = ['name', 'rules', 'full'];
 export const DEFAULT_PROFILE_STEP_LIST: ProfileStepList = 'rules';
 
+/** Whether the profile picker's chart shows its rules (exits, limits,
+ *  temperature numbers, weight/volume row) or the simple view. Flipped from
+ *  the icon in the chart's corner. Default on. */
+export const DEFAULT_PROFILE_CHART_RULES = true;
+
 /**
  * Order of the recipe tiles on the Home picker:
  *  - `custom` — the user's manual arrangement (the recipe array position,

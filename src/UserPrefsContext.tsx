@@ -28,6 +28,7 @@ import {
   DEFAULT_TRACE_VISIBILITY,
   DEFAULT_PROFILE_CHART_STEPS_THUMBNAIL,
   DEFAULT_PROFILE_STEP_LIST,
+  DEFAULT_PROFILE_CHART_RULES,
   PROFILE_STEP_LISTS,
   sanitizeProfileChart,
   type ProfileChartOptions,
@@ -110,6 +111,7 @@ interface PersistedPrefs {
   traceVisibility?: TraceVisibility;
   profileChart?: Partial<ProfileChartOptions>;
   profileStepList?: ProfileStepList;
+  profileChartRules?: boolean;
   profileChartStepsThumbnail?: boolean;
   recipeSortMode?: RecipeSortMode;
   showSteamFlowSlider?: boolean;
@@ -156,6 +158,9 @@ export interface UserPrefsContextValue {
   /** Detail level of the step list under the profile picker's chart. */
   profileStepList: Accessor<ProfileStepList>;
   setProfileStepList: (v: ProfileStepList) => void;
+  /** Profile picker chart: rules shown (true) or the simple view (false). */
+  profileChartRules: Accessor<boolean>;
+  setProfileChartRules: (v: boolean) => void;
   /** Whether the compact brew-prep profile thumbnail draws step dividers.
    *  Default off — the thumbnail is glanceable and dividers add noise. */
   profileChartStepsThumbnail: Accessor<boolean>;
@@ -286,6 +291,11 @@ export const UserPrefsProvider: Component<UserPrefsProviderProps> = (p) => {
       ? (initial.profileStepList as ProfileStepList)
       : DEFAULT_PROFILE_STEP_LIST,
   );
+  const [profileChartRules, setProfileChartRules] = createSignal<boolean>(
+    typeof initial.profileChartRules === 'boolean'
+      ? initial.profileChartRules
+      : DEFAULT_PROFILE_CHART_RULES,
+  );
   const [profileChartStepsThumbnail, setProfileChartStepsThumbnail] =
     createSignal<boolean>(
       initial.profileChartStepsThumbnail ??
@@ -358,6 +368,7 @@ export const UserPrefsProvider: Component<UserPrefsProviderProps> = (p) => {
       traceVisibility: traceVisibility(),
       profileChart: profileChart(),
       profileStepList: profileStepList(),
+      profileChartRules: profileChartRules(),
       profileChartStepsThumbnail: profileChartStepsThumbnail(),
       recipeSortMode: recipeSortMode(),
       showSteamFlowSlider: showSteamFlowSlider(),
@@ -533,6 +544,8 @@ export const UserPrefsProvider: Component<UserPrefsProviderProps> = (p) => {
     setProfileChartOption,
     profileStepList,
     setProfileStepList,
+    profileChartRules,
+    setProfileChartRules,
     profileChartStepsThumbnail,
     setProfileChartStepsThumbnail,
     showSteamFlowSlider,
