@@ -70,6 +70,22 @@ describe('buildShotChartData', () => {
     expect(Number.isNaN(data[8]![0]!)).toBe(true);
   });
 
+  it('gaps the target a step does not control (the DE1 sends 0 for it)', () => {
+    const data = buildShotChartData(
+      rec([
+        measure({ targetPressure: 0, targetFlow: 8 }), // flow step
+        measure({ targetPressure: 6, targetFlow: 0 }), // pressure step
+        measure({ targetPressure: 0, targetFlow: 0 }), // really holds 0
+      ]),
+    ) as number[][];
+    expect(Number.isNaN(data[6]![0]!)).toBe(true);
+    expect(data[7]![0]).toBe(8);
+    expect(data[6]![1]).toBe(6);
+    expect(Number.isNaN(data[7]![1]!)).toBe(true);
+    expect(data[6]![2]).toBe(0);
+    expect(data[7]![2]).toBe(0);
+  });
+
   it('emits NaN weight when a frame had no scale', () => {
     const data = buildShotChartData(rec([measure({ pressure: 9 })])) as number[][];
     expect(Number.isNaN(data[3]![0]!)).toBe(true);

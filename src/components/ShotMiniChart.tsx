@@ -18,7 +18,7 @@ import {
 } from '../prefs';
 import { useUserPrefsOptional } from '../UserPrefsContext';
 import { fmtNum } from '../profile/rulesChart';
-import { TRACE_COLOR, TRACE_TRANSFORM } from './chartTraces';
+import { TRACE_COLOR, TRACE_TRANSFORM, controlledTarget } from './chartTraces';
 import { STEP_OVERSHOOT, drawStepLine } from './chartSteps';
 import {
   LAYER_AXIS_SIZE,
@@ -230,8 +230,10 @@ export const buildShotChartData = (
     mix.push(TRACE_TRANSFORM.mixTemperature(m.machine.mixTemperature));
     const wf = m.scale?.weightFlow;
     weightFlow.push(wf != null ? TRACE_TRANSFORM.weightFlow(wf) : NaN);
-    tPressure.push(target(m.machine.targetPressure, TRACE_TRANSFORM.pressure));
-    tFlow.push(target(m.machine.targetFlow, TRACE_TRANSFORM.flow));
+    const tp = m.machine.targetPressure;
+    const tf = m.machine.targetFlow;
+    tPressure.push(target(controlledTarget(tp, tf), TRACE_TRANSFORM.pressure));
+    tFlow.push(target(controlledTarget(tf, tp), TRACE_TRANSFORM.flow));
     tMix.push(target(m.machine.targetMixTemperature, TRACE_TRANSFORM.mixTemperature));
   }
   return [ts, pressure, flow, weight, mix, weightFlow, tPressure, tFlow, tMix];

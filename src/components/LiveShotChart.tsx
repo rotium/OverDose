@@ -16,7 +16,7 @@ import {
   type ChartSmoothing,
   type TraceVisibility,
 } from '../prefs';
-import { TRACE_COLOR, TRACE_TRANSFORM } from './chartTraces';
+import { TRACE_COLOR, TRACE_TRANSFORM, controlledTarget } from './chartTraces';
 import {
   AHEAD_SEC,
   LAYER_AXIS_SIZE,
@@ -95,6 +95,16 @@ const transform = TRACE_TRANSFORM;
 const sliceArray = (src: Float64Array, n: number, f: (x: number) => number): number[] => {
   const out = new Array<number>(n);
   for (let i = 0; i < n; i++) out[i] = f(src[i]!);
+  return out;
+};
+
+// A pressure/flow target, gapped (NaN) where the step doesn't control it.
+const sliceTarget = (src: Float64Array, other: Float64Array, n: number, f: (x: number) => number): number[] => {
+  const out = new Array<number>(n);
+  for (let i = 0; i < n; i++) {
+    const v = controlledTarget(src[i]!, other[i]!);
+    out[i] = v == null ? NaN : f(v);
+  }
   return out;
 };
 
@@ -431,8 +441,8 @@ export const LiveShotChart: Component<LiveShotChartProps> = (p) => {
       sliceArray(b.weight, n, transform.weight),
       sliceArray(b.mixTemperature, n, transform.mixTemperature),
       sliceArray(b.weightFlow, n, transform.weightFlow),
-      sliceArray(b.targetPressure, n, transform.pressure),
-      sliceArray(b.targetFlow, n, transform.flow),
+      sliceTarget(b.targetPressure, b.targetFlow, n, transform.pressure),
+      sliceTarget(b.targetFlow, b.targetPressure, n, transform.flow),
       sliceArray(b.targetMixTemperature, n, transform.mixTemperature),
     ]);
   });
