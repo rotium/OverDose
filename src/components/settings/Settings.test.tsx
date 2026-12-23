@@ -185,6 +185,22 @@ describe('Settings', () => {
       expect(prefs.traceVisibility().steps).toBe(!before);
     });
 
+    it('profile picker: defaults, and each choice is saved', () => {
+      const { prefs } = setup();
+      fireEvent.click(screen.getByRole('tab', { name: 'App' }));
+      expect(screen.getByTestId('pref-picker-filters-simple')).toBeChecked();
+      expect(screen.getByTestId('pref-picker-hideUtility-true')).toBeChecked();
+      expect(screen.getByTestId('pref-picker-thumbnails-true')).toBeChecked();
+      fireEvent.click(screen.getByTestId('pref-picker-filters-advanced'));
+      fireEvent.click(screen.getByTestId('pref-picker-hideUtility-false'));
+      fireEvent.click(screen.getByTestId('pref-picker-thumbnails-false'));
+      expect(prefs.profilePicker()).toMatchObject({
+        filters: 'advanced',
+        hideUtility: false,
+        thumbnails: false,
+      });
+    });
+
     it('profile chart: defaults are selected', () => {
       const { prefs } = setup();
       fireEvent.click(screen.getByRole('tab', { name: 'App' }));

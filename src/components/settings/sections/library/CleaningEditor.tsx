@@ -710,11 +710,12 @@ export const CleaningEditor: Component<CleaningEditorProps> = (p) => {
                 open={profileStepId() !== null}
                 onClose={() => setProfileStepId(null)}
                 title="Choose a cleaning profile"
-                description="Cleaning profiles loaded on the gateway."
                 testId="cleaning-profile-dialog"
                 maxWidthPx={1100}
+                headless
               >
                 <ProfilePicker
+                  purpose="cleaning"
                   selectedId={editingStepProfileId()}
                   onSelect={handleStepProfileSelect}
                   onCancel={() => setProfileStepId(null)}

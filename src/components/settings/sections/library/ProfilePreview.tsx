@@ -10,6 +10,14 @@ import {
   type RuleStep,
 } from '../../../../profile/rulesChart';
 import { ProfileRulesChart } from './ProfileRulesChart';
+import {
+  SOURCE_LABEL,
+  profileCollection,
+  profileSource,
+  stepsNeedScale,
+} from '../../../../profile/profileFacts';
+import { agoText, usesText } from '../../../../profile/pickerModel';
+import type { UseEntry } from '../../../../profile/profileUse';
 import { useUserPrefs } from '../../../../UserPrefsContext';
 
 /**
@@ -27,6 +35,11 @@ import { useUserPrefs } from '../../../../UserPrefsContext';
 export interface ProfilePreviewProps {
   /** When null/undefined, renders a placeholder. */
   record: ProfileRecord | null | undefined;
+  /** How much it was brewed (the picker passes it; null = never). Omitted, no
+   *  use line. */
+  use?: UseEntry | null;
+  /** "Now" for the use line's "today" / "3 d ago"; defaults to the clock. */
+  now?: number;
 }
 
 const fmtGrams = (n: number | undefined): string | null =>
@@ -147,6 +160,14 @@ export const ProfilePreview: Component<ProfilePreviewProps> = (p) => {
           <Show when={author()}>
             <p class="profile-preview__author">by {author()}</p>
           </Show>
+          <Show when={p.use !== undefined}>
+            <p class="profile-preview__use" data-testid="profile-preview-use">
+              <Show when={p.use?.n} fallback="Never brewed">
+                <b>{usesText(p.use!.n)}</b> · last brewed{' '}
+                <b>{agoText(p.use!.last, p.now ?? Date.now())}</b>
+              </Show>
+            </p>
+          </Show>
         </header>
 
         <Show
@@ -207,6 +228,18 @@ export const ProfilePreview: Component<ProfilePreviewProps> = (p) => {
               Vol from step {volCountStart()}
             </span>
           </Show>
+          <Show when={stepsNeedScale(steps())}>
+            <span
+              class="profile-row__chip profile-row__chip--scale"
+              data-testid="profile-preview-needs-scale"
+            >
+              Needs a scale
+            </span>
+          </Show>
+          <span class="profile-row__chip">
+            {SOURCE_LABEL[profileSource(record()!)]}
+            {profileCollection(record()!) ? ` · ${profileCollection(record()!)}` : ''}
+          </span>
         </div>
 
         <Show when={notes()}>

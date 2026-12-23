@@ -3,6 +3,7 @@ import { useUserPrefs } from '../../../UserPrefsContext';
 import type {
   ChartSmoothing,
   ProfileChartOptions,
+  ProfilePickerOptions,
   ProfileStepList,
   ShotTemperature,
   TraceVisibility,
@@ -74,6 +75,42 @@ const STEP_LIST_OPTIONS: { value: ProfileStepList; label: string }[] = [
  * water-level unit (numeric formatting), chart smoothing (line style), and
  * default trace visibility (which series start on). All auto-save.
  */
+/** The profile picker's three settings: each a pair of radio choices. */
+const PICKER_FIELDS: {
+  key: 'filters' | 'hideUtility' | 'thumbnails';
+  label: string;
+  options: { value: string; label: string }[];
+  help: string;
+}[] = [
+  {
+    key: 'filters',
+    label: 'Filters',
+    options: [
+      { value: 'simple', label: 'Simple' },
+      { value: 'advanced', label: 'Advanced' },
+    ],
+    help: 'Simple filters by type, source and whether it needs a scale. Advanced adds creator, when you brewed it and style.',
+  },
+  {
+    key: 'hideUtility',
+    label: 'Calibration and cleaning profiles',
+    options: [
+      { value: 'true', label: 'Hide' },
+      { value: 'false', label: 'Show' },
+    ],
+    help: 'Hidden, they leave the list (and the Type filter) when you choose a profile for a shot or a recipe. The Library always lists every profile.',
+  },
+  {
+    key: 'thumbnails',
+    label: 'Thumbnails',
+    options: [
+      { value: 'true', label: 'Show' },
+      { value: 'false', label: 'Hide' },
+    ],
+    help: 'A small curve of each profile in the list. Hidden, the list is narrower and the profile gets more room.',
+  },
+];
+
 export const DisplaySection: Component = () => {
   const prefs = useUserPrefs();
 
@@ -293,6 +330,42 @@ export const DisplaySection: Component = () => {
             </label>
           </div>
         </div>
+      </section>
+
+      <section class="settings-section" aria-labelledby="display-picker-heading">
+        <h2 id="display-picker-heading">Profile picker</h2>
+        <For each={PICKER_FIELDS}>
+          {(f) => (
+            <div class="settings-field settings-field--stack">
+              <span class="settings-field__label">{f.label}</span>
+              <div class="settings-radio-row" role="radiogroup" aria-label={f.label}>
+                <For each={f.options}>
+                  {(opt) => (
+                    <label class="settings-radio">
+                      <input
+                        type="radio"
+                        name={`picker-${f.key}`}
+                        value={opt.value}
+                        data-testid={`pref-picker-${f.key}-${opt.value}`}
+                        checked={String(prefs.profilePicker()[f.key]) === opt.value}
+                        onChange={() =>
+                          prefs.setProfilePickerOption(
+                            f.key,
+                            (f.key === 'filters'
+                              ? opt.value
+                              : opt.value === 'true') as ProfilePickerOptions[typeof f.key],
+                          )
+                        }
+                      />
+                      <span>{opt.label}</span>
+                    </label>
+                  )}
+                </For>
+              </div>
+              <p class="settings-help">{f.help}</p>
+            </div>
+          )}
+        </For>
       </section>
 
       <section class="settings-section" aria-labelledby="display-liveop-heading">

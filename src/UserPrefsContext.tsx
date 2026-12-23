@@ -34,6 +34,8 @@ import {
   DEFAULT_SHOT_CHART_RULES,
   PROFILE_STEP_LISTS,
   sanitizeProfileChart,
+  sanitizeProfilePicker,
+  type ProfilePickerOptions,
   type ProfileChartOptions,
   type ProfileStepList,
   type ShotTemperature,
@@ -116,6 +118,7 @@ interface PersistedPrefs {
   shotTemperature?: ShotTemperature;
   profileChart?: Partial<ProfileChartOptions>;
   profileStepList?: ProfileStepList;
+  profilePicker?: Partial<ProfilePickerOptions>;
   profileChartRules?: boolean;
   shotChartRules?: boolean;
   profileChartStepsThumbnail?: boolean;
@@ -163,6 +166,13 @@ export interface UserPrefsContextValue {
   setProfileChartOption: <K extends keyof ProfileChartOptions>(
     k: K,
     v: ProfileChartOptions[K],
+  ) => void;
+  /** The profile picker list's settings, sort and grouping. See
+   *  {@link ProfilePickerOptions}. */
+  profilePicker: Accessor<ProfilePickerOptions>;
+  setProfilePickerOption: <K extends keyof ProfilePickerOptions>(
+    k: K,
+    v: ProfilePickerOptions[K],
   ) => void;
   /** Detail level of the step list under the profile picker's chart. */
   profileStepList: Accessor<ProfileStepList>;
@@ -303,6 +313,9 @@ export const UserPrefsProvider: Component<UserPrefsProviderProps> = (p) => {
   const [profileChart, setProfileChart] = createSignal<ProfileChartOptions>(
     sanitizeProfileChart(initial.profileChart),
   );
+  const [profilePicker, setProfilePicker] = createSignal<ProfilePickerOptions>(
+    sanitizeProfilePicker(initial.profilePicker),
+  );
   const [profileStepList, setProfileStepList] = createSignal<ProfileStepList>(
     PROFILE_STEP_LISTS.includes(initial.profileStepList as ProfileStepList)
       ? (initial.profileStepList as ProfileStepList)
@@ -379,6 +392,10 @@ export const UserPrefsProvider: Component<UserPrefsProviderProps> = (p) => {
     k: K,
     v: ProfileChartOptions[K],
   ) => setProfileChart({ ...profileChart(), [k]: v });
+  const setProfilePickerOption = <K extends keyof ProfilePickerOptions>(
+    k: K,
+    v: ProfilePickerOptions[K],
+  ) => setProfilePicker({ ...profilePicker(), [k]: v });
 
   // Persist on any change. The first run is a no-op write of the same content
   // we just hydrated — harmless and avoids a special-case "skip first" guard.
@@ -391,6 +408,7 @@ export const UserPrefsProvider: Component<UserPrefsProviderProps> = (p) => {
       shotTemperature: shotTemperature(),
       profileChart: profileChart(),
       profileStepList: profileStepList(),
+      profilePicker: profilePicker(),
       profileChartRules: profileChartRules(),
       shotChartRules: shotChartRules(),
       profileChartStepsThumbnail: profileChartStepsThumbnail(),
@@ -568,6 +586,8 @@ export const UserPrefsProvider: Component<UserPrefsProviderProps> = (p) => {
     setShotTemperature,
     profileChart,
     setProfileChartOption,
+    profilePicker,
+    setProfilePickerOption,
     profileStepList,
     setProfileStepList,
     profileChartRules,

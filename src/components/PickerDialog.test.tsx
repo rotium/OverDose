@@ -36,6 +36,17 @@ describe('PickerDialog', () => {
     expect(screen.getByTestId('inner-button')).toBeInTheDocument();
   });
 
+  it('headless: no header row, but the title still names the dialog', () => {
+    render(() => (
+      <PickerDialog open onClose={() => {}} title="Pick something" headless>
+        <button data-testid="inner-button">inner</button>
+      </PickerDialog>
+    ));
+    expect(screen.queryByTestId('picker-dialog-close')).toBeNull();
+    expect(screen.queryByText('Pick something')).toBeNull();
+    expect(screen.getByRole('dialog', { name: 'Pick something' })).toBeInTheDocument();
+  });
+
   it('is not in the DOM when open=false from the start', () => {
     renderDialog(false);
     expect(screen.queryByTestId('picker-dialog')).not.toBeInTheDocument();

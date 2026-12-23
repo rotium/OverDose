@@ -178,7 +178,7 @@ const charW = (size: number): number => size * 0.57;
 /** Compressed mode: a column is max time ^ COL_POWER wide (0.5 would be √,
  *  1 true time), with no floor, so a 0.5 s step stays visibly short next to a
  *  30 s one. Tuned on the default profiles (mock "Compressed column width"). */
-const COL_POWER = 0.65;
+export const COL_POWER = 0.65;
 /** Minimum column width in compressed mode, in px — just enough for a divider
  *  gap; labels that don't fit a column are dropped. */
 const MIN_COL_PX = 8;

@@ -60,6 +60,9 @@ export interface PickerDialogProps {
    *  short, non-scrolling dialog). Off by default — master-detail pickers
    *  rely on `overflow: hidden` for their own internal scrolling. */
   overflowVisible?: boolean;
+  /** No header row: the content starts at the top and carries its own way
+   *  out (Cancel). The title still names the dialog for screen readers. */
+  headless?: boolean;
   children?: JSX.Element;
 }
 
@@ -147,6 +150,7 @@ export const PickerDialog: Component<PickerDialogProps> = (p) => {
           aria-label={p.title}
           style={p.maxWidthPx ? { 'max-width': `${p.maxWidthPx}px` } : undefined}
         >
+          <Show when={!p.headless}>
           <header class="picker-dialog__header">
             <div class="picker-dialog__heading">
               <h2 class="picker-dialog__title">{p.title}</h2>
@@ -164,6 +168,7 @@ export const PickerDialog: Component<PickerDialogProps> = (p) => {
               ×
             </button>
           </header>
+          </Show>
           <div class="picker-dialog__body">{p.children}</div>
           <Show when={p.footer}>
             <footer

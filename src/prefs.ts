@@ -169,6 +169,48 @@ export const sanitizeProfileChart = (raw: unknown): ProfileChartOptions => {
   return out;
 };
 
+/** The profile picker list's sorts (labels live with the picker). */
+export type PickerSort = 'az' | 'za' | 'last' | 'most' | 'author' | 'source' | 'type';
+export const PICKER_SORT_KEYS: readonly PickerSort[] = ['az', 'za', 'last', 'most', 'author', 'source', 'type'];
+
+/**
+ * The profile picker's list:
+ *  - `filters`     — `simple` shows Type, Source and Scale; `advanced` adds
+ *                    Creator, Brewed and Style.
+ *  - `thumbnails`  — a small curve in each row; off, the list is narrower and
+ *                    the profile gets the room.
+ *  - `hideUtility` — leave calibration and cleaning profiles out when choosing
+ *                    for a shot or a recipe (the Library always lists all).
+ *  - `sort` / `groups` — the last sort picked, and whether it folds into groups.
+ */
+export interface ProfilePickerOptions {
+  filters: 'simple' | 'advanced';
+  thumbnails: boolean;
+  hideUtility: boolean;
+  sort: PickerSort;
+  groups: boolean;
+}
+
+export const DEFAULT_PROFILE_PICKER: ProfilePickerOptions = {
+  filters: 'simple',
+  thumbnails: true,
+  hideUtility: true,
+  sort: 'last',
+  groups: true,
+};
+
+/** Rebuild from a stored blob; anything unknown takes its default. */
+export const sanitizeProfilePicker = (raw: unknown): ProfilePickerOptions => {
+  const src = (raw && typeof raw === 'object' ? raw : {}) as Record<string, unknown>;
+  const out: ProfilePickerOptions = { ...DEFAULT_PROFILE_PICKER };
+  if (src.filters === 'simple' || src.filters === 'advanced') out.filters = src.filters;
+  if (PICKER_SORT_KEYS.includes(src.sort as PickerSort)) out.sort = src.sort as PickerSort;
+  for (const k of ['thumbnails', 'hideUtility', 'groups'] as const) {
+    if (typeof src[k] === 'boolean') out[k] = src[k] as boolean;
+  }
+  return out;
+};
+
 /**
  * Step list under the profile picker's chart: `name` (name and max time),
  * `rules` (adds the step's target and every rule that can end it), or `full`

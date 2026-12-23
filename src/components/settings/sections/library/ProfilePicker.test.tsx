@@ -9,12 +9,25 @@ import { within } from '@solidjs/testing-library';
 import type { JSX } from 'solid-js';
 import { ProfilePicker } from './ProfilePicker';
 import type { ProfileRecord } from '../../../../api';
-import { WithPrefs } from '../../../../test/prefs';
+import { UserPrefsProvider } from '../../../../UserPrefsContext';
+import { MemoryStorage } from '../../../../test/memoryStorage';
 
-// ProfilePicker's preview pane (ProfilePreview) reads the profile-chart-steps
-// pref; wrap every render in a provider so the context resolves.
-const render = (factory: () => JSX.Element) =>
-  solidRender(() => <WithPrefs>{factory()}</WithPrefs>);
+// No shot history in these tests unless one passes `loadUse`.
+vi.mock('../../../../profile/profileUse', async (orig) => ({
+  ...(await orig<typeof import('../../../../profile/profileUse')>()),
+  loadProfileUse: () => Promise.resolve({}),
+  cachedUse: () => ({}),
+}));
+
+// The picker reads its settings from the prefs; wrap every render in a
+// provider, optionally seeded with stored prefs.
+const render = (factory: () => JSX.Element, stored?: Record<string, unknown>) => {
+  const storage = new MemoryStorage();
+  if (stored) storage.setItem('starter-skin.prefs.v1', JSON.stringify(stored));
+  return solidRender(() => (
+    <UserPrefsProvider storage={storage}>{factory()}</UserPrefsProvider>
+  ));
+};
 
 const mkProfile = (over: Partial<ProfileRecord> = {}): ProfileRecord => ({
   id: over.id ?? 'profile:abc123',
@@ -125,23 +138,17 @@ describe('ProfilePicker', () => {
       expect(within(list).getByText('(untitled)')).toBeInTheDocument();
     });
 
-    it('shows the default badge for bundled defaults but not for user profiles', async () => {
+    it('marks profiles that need a scale', async () => {
+      const weighed = mkProfile({
+        id: 'p-w',
+        profile: { title: 'Weighed', steps: [{ pump: 'flow', flow: 2, seconds: 30, weight: 4 }] },
+      });
       render(() => (
-        <ProfilePicker
-          loadProfiles={() => Promise.resolve([defaultProfile, userProfile])}
-        />
+        <ProfilePicker loadProfiles={() => Promise.resolve([weighed, userProfile])} />
       ));
       await waitFor(() => screen.getByTestId('profile-picker-list'));
-      expect(
-        screen.getByTestId(
-          `profile-row-${defaultProfile.id}-default-badge`,
-        ),
-      ).toBeInTheDocument();
-      expect(
-        screen.queryByTestId(
-          `profile-row-${userProfile.id}-default-badge`,
-        ),
-      ).not.toBeInTheDocument();
+      expect(screen.getByTestId('profile-row-p-w-scale')).toBeInTheDocument();
+      expect(screen.queryByTestId(`profile-row-${userProfile.id}-scale`)).toBeNull();
     });
 
     it('shows author below the title when present', async () => {
@@ -350,6 +357,167 @@ describe('ProfilePicker', () => {
       fireEvent.click(screen.getByTestId('profile-picker-choose'));
       // "Adaptive Decent Default" sorts before "Wife's Latte".
       expect(onSelect).toHaveBeenCalledWith(defaultProfile.id);
+    });
+  });
+
+  describe('bar, filters and sort', () => {
+    const pour = mkProfile({ id: 'p-pour', profile: { title: 'Pour', beverage_type: 'pourover', author: 'Janek' } });
+    const clean = mkProfile({ id: 'p-clean', profile: { title: 'Cleaning/Flush', beverage_type: 'cleaning' } });
+    const three = () => Promise.resolve([defaultProfile, userProfile, pour, clean]);
+    const rowIds = () =>
+      within(screen.getByTestId('profile-picker-list'))
+        .getAllByRole('option')
+        .map((r) => r.getAttribute('data-id'));
+
+    it('shows Type, Source and Scale, and all six when Advanced', async () => {
+      const { unmount } = render(() => <ProfilePicker loadProfiles={three} />);
+      await waitFor(() => screen.getByTestId('profile-picker-bar'));
+      expect(screen.getByTestId('profile-filter-type')).toBeInTheDocument();
+      expect(screen.getByTestId('profile-filter-scale')).toBeInTheDocument();
+      expect(screen.queryByTestId('profile-filter-author')).toBeNull();
+      unmount();
+      render(() => <ProfilePicker loadProfiles={three} />, { profilePicker: { filters: 'advanced' } });
+      await waitFor(() => screen.getByTestId('profile-filter-author'));
+      expect(screen.getByTestId('profile-filter-brewed')).toBeInTheDocument();
+      expect(screen.getByTestId('profile-filter-style')).toBeInTheDocument();
+    });
+
+    it('a ticked value narrows the list, names the button, and Clear undoes it', async () => {
+      render(() => <ProfilePicker loadProfiles={three} />);
+      await waitFor(() => screen.getByTestId('profile-picker-bar'));
+      expect(screen.getByTestId('profile-picker-count')).toHaveTextContent('4 of 4');
+      fireEvent.click(screen.getByTestId('profile-filter-type'));
+      fireEvent.click(screen.getByTestId('profile-filter-type-pourover'));
+      expect(rowIds()).toEqual(['p-pour']);
+      expect(screen.getByTestId('profile-picker-count')).toHaveTextContent('1 of 4');
+      expect(screen.getByTestId('profile-filter-type')).toHaveTextContent('Pour-over');
+      fireEvent.click(screen.getByTestId('profile-picker-clear'));
+      expect(rowIds()).toHaveLength(4);
+    });
+
+    it('search narrows by title, creator and notes', async () => {
+      render(() => <ProfilePicker loadProfiles={three} />);
+      const input = await waitFor(() => screen.getByTestId('profile-picker-search'));
+      fireEvent.input(input, { target: { value: 'janek' } });
+      expect(rowIds()).toEqual(['p-pour']);
+      fireEvent.input(input, { target: { value: 'flexible' } });
+      expect(rowIds()).toEqual([defaultProfile.id]);
+    });
+
+    it("marks types that aren't espresso with a named icon, unless the list is one type", async () => {
+      render(() => <ProfilePicker loadProfiles={three} />);
+      await waitFor(() => screen.getByTestId('profile-picker-bar'));
+      expect(screen.getByTestId('profile-row-p-pour-type')).toHaveAttribute('aria-label', 'Pour-over');
+      expect(screen.getByTestId('profile-row-p-clean-type')).toHaveAttribute('aria-label', 'Cleaning');
+      expect(screen.queryByTestId(`profile-row-${userProfile.id}-type`)).toBeNull();
+      fireEvent.click(screen.getByTestId('profile-filter-type'));
+      fireEvent.click(screen.getByTestId('profile-filter-type-pourover'));
+      expect(screen.queryByTestId('profile-row-p-pour-type')).toBeNull();
+    });
+
+    it('the Sort menu re-sorts and remembers it', async () => {
+      render(() => <ProfilePicker loadProfiles={three} />);
+      await waitFor(() => screen.getByTestId('profile-picker-bar'));
+      fireEvent.click(screen.getByTestId('profile-sort'));
+      fireEvent.click(screen.getByTestId('profile-sort-za'));
+      expect(rowIds()[0]).toBe(userProfile.id);
+      expect(screen.getByTestId('profile-sort')).toHaveTextContent('Z–A');
+      expect(screen.queryByTestId('profile-menu-sort')).toBeNull();
+    });
+
+    it('groups follow the sort and fold', async () => {
+      render(() => <ProfilePicker loadProfiles={three} />, { profilePicker: { sort: 'type' } });
+      await waitFor(() => screen.getByTestId('profile-group-Espresso'));
+      expect(screen.getByTestId('profile-group-Pour-over')).toBeInTheDocument();
+      fireEvent.click(screen.getByTestId('profile-group-Espresso'));
+      expect(rowIds()).toEqual(['p-pour', 'p-clean']);
+      fireEvent.click(screen.getByTestId('profile-picker-expand-all'));
+      expect(rowIds()).toHaveLength(4);
+    });
+
+    it('lists without group headers when Groups is off', async () => {
+      render(() => <ProfilePicker loadProfiles={three} />, { profilePicker: { groups: false } });
+      await waitFor(() => screen.getByTestId('profile-picker-list'));
+      expect(screen.queryByTestId('profile-group-Never brewed')).toBeNull();
+      expect(rowIds()).toHaveLength(4);
+    });
+  });
+
+  describe('purpose', () => {
+    const espresso = mkProfile({ id: 'p-e', profile: { title: 'Espresso one' } });
+    const clean = mkProfile({ id: 'p-clean', profile: { title: 'Cleaning/Flush', beverage_type: 'cleaning' } });
+    const cal = mkProfile({ id: 'p-cal', profile: { title: 'Calibrate', beverage_type: 'calibrate' } });
+    const load = () => Promise.resolve([espresso, clean, cal]);
+
+    it('choosing for a recipe hides calibration and cleaning by default', async () => {
+      render(() => <ProfilePicker purpose="recipe" onSelect={() => {}} loadProfiles={load} />);
+      await waitFor(() => screen.getByTestId('profile-picker-list'));
+      expect(screen.getByTestId('profile-picker-count')).toHaveTextContent('1 of 1');
+    });
+
+    it('shows them when the setting says Show', async () => {
+      render(() => <ProfilePicker purpose="shot" onSelect={() => {}} loadProfiles={load} />, {
+        profilePicker: { hideUtility: false },
+      });
+      await waitFor(() => screen.getByTestId('profile-picker-list'));
+      expect(screen.getByTestId('profile-picker-count')).toHaveTextContent('3 of 3');
+    });
+
+    it('the Library always lists every profile', async () => {
+      render(() => <ProfilePicker purpose="browse" loadProfiles={load} />);
+      await waitFor(() => screen.getByTestId('profile-picker-list'));
+      expect(screen.getByTestId('profile-picker-count')).toHaveTextContent('3 of 3');
+    });
+
+    it('the footer says what the choice sets', async () => {
+      render(() => <ProfilePicker purpose="shot" onSelect={() => {}} loadProfiles={load} />);
+      await waitFor(() => screen.getByTestId('profile-picker-footer'));
+      expect(screen.getByTestId('profile-picker-note')).toHaveTextContent('For this shot only');
+    });
+
+    it('the Library has no footer and no note', async () => {
+      render(() => <ProfilePicker purpose="browse" loadProfiles={load} />);
+      await waitFor(() => screen.getByTestId('profile-picker-list'));
+      expect(screen.queryByTestId('profile-picker-footer')).toBeNull();
+    });
+  });
+
+  describe('a pinned profile that is gone', () => {
+    it('previews the first row instead', async () => {
+      render(() => (
+        <ProfilePicker
+          selectedId="profile:deleted"
+          loadProfiles={() => Promise.resolve([defaultProfile, userProfile])}
+        />
+      ));
+      await waitFor(() =>
+        expect(screen.getByTestId('profile-preview')).toHaveTextContent('Adaptive Decent Default'),
+      );
+    });
+  });
+
+  describe('shot use', () => {
+    it('shows shots and last brewed on the row and in the preview', async () => {
+      const now = Date.UTC(2026, 11, 24, 12);
+      render(() => (
+        <ProfilePicker
+          now={now}
+          selectedId={userProfile.id}
+          loadProfiles={() => Promise.resolve([defaultProfile, userProfile])}
+          loadUse={() =>
+            Promise.resolve({
+              [`${userProfile.id}\n${"Wife's Latte"}`]: { n: 12, last: Date.UTC(2026, 11, 21, 12) },
+            })
+          }
+        />
+      ));
+      await waitFor(() =>
+        expect(screen.getByTestId(`profile-row-${userProfile.id}`)).toHaveTextContent('12 shots · 3 d ago'),
+      );
+      expect(screen.getByTestId('profile-preview-use')).toHaveTextContent('12 shots · last brewed 3 d ago');
+      // Last brewed (the default sort) puts it first.
+      const first = within(screen.getByTestId('profile-picker-list')).getAllByRole('option')[0];
+      expect(first).toHaveAttribute('data-id', userProfile.id);
     });
   });
 });
