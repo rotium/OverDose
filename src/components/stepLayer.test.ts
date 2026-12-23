@@ -210,14 +210,28 @@ describe('layoutStepLayer', () => {
     expect(texts(over, 'temp').map((t) => t.text)).toEqual(['92°']);
     expect(texts(over, 'shot').map((t) => t.text)).toEqual(['shot stops at 36 g']);
     // the running step's target ahead of now, ending at the room ahead
-    const ahead = under.find((i) => i.kind === 'line' && i.alpha === 0.35);
-    expect(ahead).toMatchObject({ x1: 190, x2: 290 });
+    // (Pour is a fast step: it holds.)
+    const ahead = under.find((i) => i.kind === 'line' && i.alpha === 0.3);
+    expect(ahead).toMatchObject({ x1: 190, x2: 290, y1: 290 - 9 * 20, y2: 290 - 9 * 20, width: 1, dash: [5, 4] });
   });
 
   it('carries the machine\'s target ahead of now, not the profile\'s', () => {
     const { under } = layoutStepLayer(base({ runTarget: 6 }));
-    const ahead = under.find((i) => i.kind === 'line' && i.alpha === 0.35);
+    const ahead = under.find((i) => i.kind === 'line' && i.alpha === 0.3);
     expect(ahead).toMatchObject({ y1: 290 - 6 * 20, y2: 290 - 6 * 20 }); // Pour's profile value is 9
+  });
+
+  it('a smooth step: ramps from the target at now toward its value at its max time', () => {
+    const smooth = layerSteps([
+      { name: 'Fill', pump: 'flow', flow: 8, seconds: 12 },
+      { name: 'Pour', pump: 'pressure', pressure: 9, seconds: 30, transition: 'smooth' },
+    ]);
+    // Pour runs 6–36 s; at now = 15 the target is 6, ramping to 9 by 36 s.
+    // The window ends at 25 s: 6 + 3 × (10 / 21).
+    const { under } = layoutStepLayer(base({ steps: smooth, runTarget: 6 }));
+    const ahead = under.find((i) => i.kind === 'line' && i.alpha === 0.3)!;
+    expect(ahead).toMatchObject({ x1: 190, x2: 290, y1: 290 - 6 * 20 });
+    expect((290 - (ahead as { y2: number }).y2) / 20).toBeCloseTo(6 + 3 * (10 / 21));
   });
 
   it('the running text ends at now when there is no room after it', () => {

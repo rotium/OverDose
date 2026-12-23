@@ -43,6 +43,8 @@ export const LAYER_AXIS_SIZE = TICK_ROW + STEP_ROW + SHOT_ROW;
  *  it never re-stretches when a step starts and the running step can be drawn
  *  on toward its max time. */
 export const AHEAD_SEC = 10;
+/** The line ahead of now: the target line's width and dash, faded. */
+const AHEAD_ALPHA = 0.3;
 
 
 const TEXT = '#ddd';
@@ -364,14 +366,29 @@ export const layoutStepLayer = (inp: LayerInput): StepLayer => {
         }
       }
     });
-    // Ahead of now: the running step's target, faint.
+    // Ahead of now: the running step's target, drawn on like the dashed target
+    // line but faint. From the machine's own target at now (ramps and adaptive
+    // profiles leave it far from the profile's value); a smooth step's target
+    // ramps on to the step's value at its max time, a fast one holds.
     const run = inp.running && last >= 0 ? stepOf(spans[last]!).rule : null;
     if (run?.pump && inp.now != null && inp.aheadEnd != null && inp.aheadEnd > inp.now) {
-      // The machine's own target, so the line continues the dashed target:
-      // ramps and adaptive profiles leave it far from the profile's value.
-      const v = inp.runTarget ?? (run.pump === 'pressure' ? run.pressure : run.flow);
-      if (v !== undefined) {
-        under.push({ kind: 'line', x1: X(inp.now), x2: Math.min(plot.right, X(inp.aheadEnd)), y1: Y(v), y2: Y(v), stroke: CHART_COLOR[run.pump], width: 2.6, alpha: 0.35 });
+      const value = run.pump === 'pressure' ? run.pressure : run.flow;
+      const from = inp.runTarget ?? value;
+      if (from !== undefined) {
+        const tEnd = spans[last]!.t0 + run.seconds;
+        const at = (t: number): number =>
+          run.transition !== 'smooth' || value === undefined
+            ? from
+            : tEnd <= inp.now!
+              ? value
+              : from + (value - from) * Math.min(1, (t - inp.now!) / (tEnd - inp.now!));
+        const x1 = X(inp.now);
+        const xEnd = X(inp.aheadEnd);
+        const x2 = Math.min(plot.right, xEnd);
+        const y1 = Y(from);
+        const yEnd = Y(at(inp.aheadEnd));
+        const y2 = xEnd > x1 ? y1 + (yEnd - y1) * ((x2 - x1) / (xEnd - x1)) : y1;
+        under.push({ kind: 'line', x1, x2, y1, y2, stroke: CHART_COLOR[run.pump], width: 1, dash: [5, 4], alpha: AHEAD_ALPHA });
       }
     }
   }
