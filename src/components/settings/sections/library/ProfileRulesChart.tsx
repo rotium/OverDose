@@ -12,6 +12,7 @@ import {
 } from 'solid-js';
 import {
   CHART_COLOR,
+  HATCH_ALPHA,
   buildRulesChart,
   simpleOptions,
   type ChartItem,
@@ -186,7 +187,7 @@ export const ProfileRulesChart: Component<ProfileRulesChartProps> = (p) => {
                   y2="6"
                   stroke={CHART_COLOR[k]}
                   stroke-width="1.5"
-                  stroke-opacity="0.5"
+                  stroke-opacity={HATCH_ALPHA}
                 />
               </pattern>
             )}

@@ -162,6 +162,13 @@ export const CHART_COLOR = {
 } as const;
 /** Lighter tints for small step-name text on the dark header tint. */
 export const NAME_COLOR: Record<ValueKind, string> = { pressure: '#7ee2a2', flow: '#9cc2ff' };
+
+/** Rules backgrounds, kept light so they don't crowd the traces; shared by
+ *  the picker chart and the shot chart's step layer. The exit zone's tint and
+ *  its line at the exit value, and the limit's hatching (1.5 px lines). */
+export const ZONE_ALPHA = 0.06;
+export const ZONE_LINE_ALPHA = 0.22;
+export const HATCH_ALPHA = 0.18;
 const MUTED = '#999';
 const TEXT = '#ddd';
 const GRID = '#2a2a2a';
@@ -369,7 +376,7 @@ export const buildRulesChart = (
       const yy = Y(s.exit.on, s.exit.value);
       const y0 = s.exit.over ? ln.top : yy;
       const y1 = s.exit.over ? yy : ln.top + ln.h;
-      items.push({ kind: 'rect', x: x0, y: y0, w: x1 - x0, h: Math.max(0, y1 - y0), fill: CHART_COLOR[s.exit.on], fillOpacity: 0.1, role: 'zone' });
+      items.push({ kind: 'rect', x: x0, y: y0, w: x1 - x0, h: Math.max(0, y1 - y0), fill: CHART_COLOR[s.exit.on], fillOpacity: ZONE_ALPHA, role: 'zone' });
     });
   }
 
@@ -426,7 +433,7 @@ export const buildRulesChart = (
       const yy = Y(k, s.exit.value);
       items.push(
         o.exits === 'zones'
-          ? { kind: 'line', x1: x0, x2: x1, y1: yy, y2: yy, stroke: CHART_COLOR[k], width: 1, opacity: 0.7, role: 'exit' }
+          ? { kind: 'line', x1: x0, x2: x1, y1: yy, y2: yy, stroke: CHART_COLOR[k], width: 1, opacity: ZONE_LINE_ALPHA, role: 'exit' }
           : { kind: 'line', x1: x0, x2: x1, y1: yy, y2: yy, stroke: CHART_COLOR[k], width: 1.5, dash: '4 3', role: 'exit' },
       );
       const sp = spanEnd(i, exitKey);

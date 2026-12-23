@@ -1,7 +1,10 @@
 import {
   CHART_COLOR,
+  HATCH_ALPHA,
   NAME_COLOR,
   UNIT,
+  ZONE_ALPHA,
+  ZONE_LINE_ALPHA,
   canEndEarly,
   fmtNum,
   limitedKind,
@@ -41,12 +44,6 @@ export const LAYER_AXIS_SIZE = TICK_ROW + STEP_ROW + SHOT_ROW;
  *  on toward its max time. */
 export const AHEAD_SEC = 10;
 
-/** Rules backgrounds, kept light so they don't crowd the traces: the exit
- *  zone's tint and its line at the exit value, and the limit's hatching
- *  (1.5 px lines every 7 px). */
-const ZONE_ALPHA = 0.06;
-const ZONE_LINE_ALPHA = 0.22;
-const HATCH_ALPHA = 0.18;
 
 const TEXT = '#ddd';
 const MUTED = '#999';
