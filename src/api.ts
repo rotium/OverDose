@@ -87,6 +87,8 @@ export interface GatewayShotMeasurement {
     targetFlow?: number;
     targetPressure?: number;
     targetMixTemperature?: number;
+    /** The profile's temperature for the step (the coffee target), °C. */
+    targetGroupTemperature?: number;
     /** Active profile-step index at this sample. The gateway persists it
      *  per sample; we use it to window volume by step (counted volume).
      *  Optional: absent on older records and on the optimistic in-memory

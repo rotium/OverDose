@@ -127,8 +127,12 @@ describe('buildRulesChart', () => {
 
   it('separate lanes give flow its own scale; minimal axis writes values on lines', () => {
     const sep = buildRulesChart(steps, TARGETS, opts({ lanes: 'separate' }), 1000).items;
-    expect(texts(sep, 'unit')).toEqual(['bar', 'mL/s']);
-    expect(count(sep, (i) => i.kind === 'rect' && i.role === 'plot')).toBe(2);
+    // The temperature line gets a lane of its own too (75–100 °C).
+    expect(texts(sep, 'unit')).toEqual(['bar', 'mL/s', '°C']);
+    expect(count(sep, (i) => i.kind === 'rect' && i.role === 'plot')).toBe(3);
+    // As a number row (or off) it has no line, so no lane.
+    const row = buildRulesChart(steps, TARGETS, opts({ lanes: 'separate', temperature: 'row' }), 1000).items;
+    expect(texts(row, 'unit')).toEqual(['bar', 'mL/s']);
     const minimal = buildRulesChart(steps, TARGETS, opts({ axis: 'minimal' }), 1000).items;
     expect(texts(minimal, 'tick')).toEqual([]);
     // Hold repeats Compress's 9 bar → printed once.

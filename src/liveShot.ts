@@ -22,6 +22,10 @@ export interface LiveShotFrame {
   targetPressure: number;    // bar
   targetFlow: number;        // mL/s
   targetMixTemperature: number; // °C
+  /** Coffee temperature at the group, °C (`groupTemperature`). */
+  groupTemperature: number;
+  /** The profile's temperature for the step, °C (`targetGroupTemperature`). */
+  targetGroupTemperature: number;
   /** ISO timestamp from the source machine snapshot (kept for GatewayShotMeasurement reuse). */
   machineTimestamp: string;
   substate: MachineSubstate;
@@ -57,7 +61,7 @@ export type LiveShotStatus =
   | 'frozen';     // accumulator captured a final shot; drawer may still be visible while animating out
 
 /**
- * Capacity: 10 Hz × 10 min = 6000 frames. 8 × Float64Array(6000) ≈ 384 KB.
+ * Capacity: 10 Hz × 10 min = 6000 frames. 11 × Float64Array(6000) ≈ 528 KB.
  * Easily fits any realistic brew with deep headroom for slow profiles.
  */
 export const LIVE_SHOT_BUFFER_CAPACITY = 6000;
@@ -132,6 +136,8 @@ export interface LiveShotBuffers {
   readonly targetPressure: Float64Array;
   readonly targetFlow: Float64Array;
   readonly targetMixTemperature: Float64Array;
+  readonly groupTemperature: Float64Array;
+  readonly targetGroupTemperature: Float64Array;
   /** Active profile-step index per frame — used by the chart to draw a
    *  vertical marker at every step transition. Stored as Int32 because the
    *  values are small integers and we never interpolate them. */
@@ -163,6 +169,8 @@ export function createLiveShotAccumulator(): LiveShotAccumulator {
   const targetPressure = new Float64Array(cap);
   const targetFlow = new Float64Array(cap);
   const targetMixTemperature = new Float64Array(cap);
+  const groupTemperature = new Float64Array(cap);
+  const targetGroupTemperature = new Float64Array(cap);
   const profileFrame = new Int32Array(cap);
 
   let cursor = 0;
@@ -191,6 +199,8 @@ export function createLiveShotAccumulator(): LiveShotAccumulator {
     targetPressure,
     targetFlow,
     targetMixTemperature,
+    groupTemperature,
+    targetGroupTemperature,
     profileFrame,
     get substates() {
       return substates;
@@ -224,10 +234,8 @@ export function createLiveShotAccumulator(): LiveShotAccumulator {
           targetFlow: targetFlow[i]!,
           targetPressure: targetPressure[i]!,
           targetMixTemperature: targetMixTemperature[i]!,
-          // groupTemperature isn't recorded in the live buffers today —
-          // the WS frame has it but mini-chart doesn't use it. Add a
-          // dedicated buffer later if a downstream consumer wants it.
-          groupTemperature: 0,
+          groupTemperature: groupTemperature[i]!,
+          targetGroupTemperature: targetGroupTemperature[i]!,
           profileFrame: profileFrame[i]!,
           state: { substate: substates[i]! },
         },
@@ -321,6 +329,8 @@ export function createLiveShotAccumulator(): LiveShotAccumulator {
       targetPressure[cursor] = frame.targetPressure;
       targetFlow[cursor] = frame.targetFlow;
       targetMixTemperature[cursor] = frame.targetMixTemperature;
+      groupTemperature[cursor] = frame.groupTemperature;
+      targetGroupTemperature[cursor] = frame.targetGroupTemperature;
       profileFrame[cursor] = frame.profileFrame;
       machineTimestamps[cursor] = frame.machineTimestamp;
       substates[cursor] = frame.substate;

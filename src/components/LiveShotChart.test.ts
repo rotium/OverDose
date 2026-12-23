@@ -10,7 +10,7 @@ const allOn: TraceVisibility = {
   flow: true,
   weightFlow: true,
   weight: true,
-  mixTemp: true,
+  temp: true,
   targets: true,
   steps: true,
 };
@@ -92,6 +92,22 @@ describe('resolveSeriesVisibility', () => {
   });
 });
 
+describe('resolveSeriesVisibility — temperatures', () => {
+  it('shows the coffee pair; the faded mix pair only with "Coffee and mix"', () => {
+    const coffee = resolveSeriesVisibility(allOn, 'coffee');
+    expect([coffee[4], coffee[8], coffee[9], coffee[10]]).toEqual([true, true, false, false]);
+    const mix = resolveSeriesVisibility(allOn, 'mix');
+    expect([mix[4], mix[8], mix[9], mix[10]]).toEqual([true, true, true, true]);
+  });
+
+  it('the temp toggle hides all four; targets hides both dashed ones', () => {
+    const off = resolveSeriesVisibility({ ...allOn, temp: false }, 'mix');
+    expect([off[4], off[8], off[9], off[10]]).toEqual([false, false, false, false]);
+    const noTargets = resolveSeriesVisibility({ ...allOn, targets: false }, 'mix');
+    expect([noTargets[4], noTargets[8], noTargets[9], noTargets[10]]).toEqual([true, false, true, false]);
+  });
+});
+
 describe('live step layer input', () => {
   const feed = (rows: Array<[number, MachineSubstate, number, number, number]>) => {
     const acc = createLiveShotAccumulator();
@@ -99,7 +115,8 @@ describe('live step layer input', () => {
     for (const [sec, substate, profileFrame, targetPressure, targetFlow] of rows) {
       acc.append({
         tMs: sec * 1000, pressure: 0, flow: 0, weightFlow: NaN, weight: NaN, mixTemperature: 90,
-        targetPressure, targetFlow, targetMixTemperature: 92, machineTimestamp: '', substate, profileFrame,
+        targetPressure, targetFlow, targetMixTemperature: 92, groupTemperature: 88, targetGroupTemperature: 88,
+        machineTimestamp: '', substate, profileFrame,
       });
     }
     return acc.buffers;

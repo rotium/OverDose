@@ -30,7 +30,7 @@ export const DEFAULT_CHART_SMOOTHING: ChartSmoothing = 'rounded';
 
 /**
  * Per-trace visibility for the live brew chart, toggled by clicking the
- * legend. All-visible by default; the user can hide noise (e.g. mix-temp)
+ * legend. All-visible by default; the user can hide noise (e.g. temperature)
  * to focus on pressure/flow.
  *
  * `targets` is a single flag for all three dashed target traces — toggling
@@ -42,7 +42,9 @@ export interface TraceVisibility {
   flow: boolean;
   weightFlow: boolean;
   weight: boolean;
-  mixTemp: boolean;
+  /** Every temperature line (and, with separate lanes, the temperature lane).
+   *  Which lines those are is `ShotTemperature`. Was `mixTemp`. */
+  temp: boolean;
   targets: boolean;
   /** Vertical profile step-boundary lines on the chart. */
   steps: boolean;
@@ -50,12 +52,35 @@ export interface TraceVisibility {
 
 export type TraceKey = keyof TraceVisibility;
 
+/** Stored visibility over the defaults, so keys added later take their
+ *  default. A blob saved before `temp` carries its old `mixTemp` flag over. */
+export const loadTraceVisibility = (raw: unknown): TraceVisibility => {
+  const src = (raw && typeof raw === 'object' ? raw : {}) as Record<string, unknown>;
+  const out: TraceVisibility = { ...DEFAULT_TRACE_VISIBILITY };
+  for (const k of Object.keys(out) as TraceKey[]) {
+    if (typeof src[k] === 'boolean') out[k] = src[k] as boolean;
+  }
+  if (typeof src.temp !== 'boolean' && typeof src.mixTemp === 'boolean') out.temp = src.mixTemp;
+  return out;
+};
+
+/**
+ * Which temperatures the shot chart (live and review) draws:
+ *  - `coffee` — the profile's temperature (the coffee target) and what the
+ *               coffee got, at the group.
+ *  - `mix`    — those, plus the machine's mix target and mix water, faded:
+ *               how the firmware steered the water to get the coffee there.
+ */
+export type ShotTemperature = 'coffee' | 'mix';
+export const SHOT_TEMPERATURES: readonly ShotTemperature[] = ['coffee', 'mix'];
+export const DEFAULT_SHOT_TEMPERATURE: ShotTemperature = 'coffee';
+
 export const DEFAULT_TRACE_VISIBILITY: TraceVisibility = {
   pressure: true,
   flow: true,
   weightFlow: true,
   weight: true,
-  mixTemp: true,
+  temp: true,
   targets: true,
   steps: true,
 };
@@ -74,8 +99,10 @@ export const DEFAULT_PROFILE_CHART_STEPS_THUMBNAIL = false;
  *  - `width`       — step column widths: `compressed` (each step's max time
  *                    ^ 0.65, so long steps shrink but short ones stay short)
  *                    or `time` (true time).
- *  - `lanes`       — pressure and flow on one `shared` 0–12 scale, or in
- *                    `separate` lanes with their own scales.
+ *  - `lanes`       — `shared`: one 0–12 scale; `separate`: pressure, flow
+ *                    and temperature in a lane each, with their own scales.
+ *                    Also used by the shot chart (live and review), so the
+ *                    two always match.
  *  - `repeat`      — when following steps share the same exit, limit or
  *                    target: label it `once`, on `each` step, or `none` (no
  *                    exit/limit labels at all; the marks still draw).

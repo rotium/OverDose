@@ -18,7 +18,7 @@ import { fmtNum, parseRuleStep } from '../../profile/rulesChart';
  *
  *   - header   : profile name (primary) · operation + current state + step (secondary) · elapsed time
  *   - legend   : colored swatches mapping chart traces to names
- *   - chart    : LiveShotChart streaming pressure/flow/weight/mix-temp + targets
+ *   - chart    : LiveShotChart streaming pressure/flow/weight/temperature + targets
  *   - readouts : raw values in real units (the chart's Y axis is unitless)
  *   - STOP     : red button on the right; invokes the injected onStop
  *
@@ -162,7 +162,7 @@ const LEGEND: Array<{
   { key: 'flow', name: 'flow', color: TRACE_COLOR.flow },
   { key: 'weightFlow', name: 'weight flow', color: TRACE_COLOR.weightFlow },
   { key: 'weight', name: 'weight', color: TRACE_COLOR.weight, suffix: '÷10' },
-  { key: 'mixTemp', name: 'mix temp', color: TRACE_COLOR.mixTemperature, suffix: '÷10' },
+  { key: 'temp', name: 'temp', color: TRACE_COLOR.mixTemperature, suffix: '÷10' },
 ];
 
 export const LiveEspressoView: Component<LiveEspressoViewProps> = (p) => {
@@ -173,6 +173,9 @@ export const LiveEspressoView: Component<LiveEspressoViewProps> = (p) => {
   const [visibility, setVisibility] = createSignal<TraceVisibility>(
     prefs.traceVisibility(),
   );
+  // In its own lane the temperature has its own °C scale: no ÷10.
+  const suffix = (key: TraceKey, s?: string) =>
+    key === 'temp' && prefs.profileChart().lanes === 'separate' ? undefined : s;
   const toggleTrace = (key: TraceKey): void => {
     setVisibility({ ...visibility(), [key]: !visibility()[key] });
   };
@@ -306,8 +309,8 @@ export const LiveEspressoView: Component<LiveEspressoViewProps> = (p) => {
                     aria-hidden="true"
                   />
                   <span class="legend-label">{item.name}</span>
-                  <Show when={item.suffix}>
-                    <span class="legend-suffix">{item.suffix}</span>
+                  <Show when={suffix(item.key, item.suffix)}>
+                    <span class="legend-suffix">{suffix(item.key, item.suffix)}</span>
                   </Show>
                 </button>
               </li>

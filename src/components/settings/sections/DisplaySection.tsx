@@ -4,6 +4,7 @@ import type {
   ChartSmoothing,
   ProfileChartOptions,
   ProfileStepList,
+  ShotTemperature,
   TraceVisibility,
   WaterUnit,
 } from '../../../prefs';
@@ -25,12 +26,12 @@ const TRACE_OPTIONS: { key: keyof TraceVisibility; label: string }[] = [
   { key: 'flow', label: 'Flow' },
   { key: 'weightFlow', label: 'Weight flow' },
   { key: 'weight', label: 'Weight' },
-  { key: 'mixTemp', label: 'Mix temp' },
+  { key: 'temp', label: 'Temperature' },
   { key: 'targets', label: 'Targets' },
   { key: 'steps', label: 'Step boundaries' },
 ];
 
-type ChoiceKey = Exclude<keyof ProfileChartOptions, 'timeRow' | 'rulesRow' | 'shotTarget'>;
+type ChoiceKey = Exclude<keyof ProfileChartOptions, 'timeRow' | 'rulesRow' | 'shotTarget' | 'lanes'>;
 
 /** Profile-chart choices, in display order (default first, as in
  *  `PROFILE_CHART_CHOICES`). */
@@ -40,12 +41,21 @@ const PROFILE_CHART_FIELDS: {
   options: { value: string; label: string }[];
 }[] = [
   { key: 'width', label: 'Column width', options: [{ value: 'compressed', label: 'Compressed' }, { value: 'time', label: 'True time' }] },
-  { key: 'lanes', label: 'Pressure and flow', options: [{ value: 'shared', label: 'Shared lane' }, { value: 'separate', label: 'Separate lanes' }] },
   { key: 'repeat', label: 'Same exit, limit or target on following steps', options: [{ value: 'once', label: 'Print once' }, { value: 'each', label: 'Every step' }, { value: 'none', label: 'None' }] },
   { key: 'exits', label: 'Exit rules', options: [{ value: 'zones', label: 'Zones' }, { value: 'lines', label: 'Dashed lines' }, { value: 'off', label: 'Off' }] },
   { key: 'limits', label: 'Limits', options: [{ value: 'hatch', label: 'Hatched cap' }, { value: 'dotted', label: 'Dotted line' }, { value: 'off', label: 'Off' }] },
   { key: 'temperature', label: 'Temperature', options: [{ value: 'line', label: 'Line' }, { value: 'row', label: 'Number row' }, { value: 'off', label: 'Off' }] },
   { key: 'axis', label: 'Axis', options: [{ value: 'grid', label: 'Grid and scale' }, { value: 'minimal', label: 'Minimal, values on lines' }] },
+];
+
+const LANE_OPTIONS: { value: ProfileChartOptions['lanes']; label: string }[] = [
+  { value: 'shared', label: 'Shared lane' },
+  { value: 'separate', label: 'Separate lanes' },
+];
+
+const SHOT_TEMPERATURE_OPTIONS: { value: ShotTemperature; label: string }[] = [
+  { value: 'coffee', label: 'Coffee' },
+  { value: 'mix', label: 'Coffee and mix' },
 ];
 
 const PROFILE_CHART_ROWS: { key: 'timeRow' | 'rulesRow' | 'shotTarget'; label: string }[] = [
@@ -93,6 +103,31 @@ export const DisplaySection: Component = () => {
       <section class="settings-section" aria-labelledby="display-chart-heading">
         <h2 id="display-chart-heading">Chart</h2>
 
+        <div class="settings-field settings-field--stack">
+          <span class="settings-field__label">Lanes</span>
+          <div class="settings-radio-row" role="radiogroup" aria-label="Lanes">
+            <For each={LANE_OPTIONS}>
+              {(opt) => (
+                <label class="settings-radio">
+                  <input
+                    type="radio"
+                    name="chart-lanes"
+                    value={opt.value}
+                    data-testid={`pref-chart-lanes-${opt.value}`}
+                    checked={prefs.profileChart().lanes === opt.value}
+                    onChange={() => prefs.setProfileChartOption('lanes', opt.value)}
+                  />
+                  <span>{opt.label}</span>
+                </label>
+              )}
+            </For>
+          </div>
+          <p class="settings-help">
+            Pressure, flow and temperature on one scale, or in a lane each. For
+            the shot chart and the profile chart.
+          </p>
+        </div>
+
         <div
           class="settings-subsection"
           aria-labelledby="display-shotchart-heading"
@@ -119,6 +154,31 @@ export const DisplaySection: Component = () => {
                 )}
               </For>
             </div>
+          </div>
+
+          <div class="settings-field settings-field--stack">
+            <span class="settings-field__label">Temperature</span>
+            <div class="settings-radio-row" role="radiogroup" aria-label="Temperature">
+              <For each={SHOT_TEMPERATURE_OPTIONS}>
+                {(opt) => (
+                  <label class="settings-radio">
+                    <input
+                      type="radio"
+                      name="shot-temperature"
+                      value={opt.value}
+                      data-testid={`pref-shot-temperature-${opt.value}`}
+                      checked={prefs.shotTemperature() === opt.value}
+                      onChange={() => prefs.setShotTemperature(opt.value)}
+                    />
+                    <span>{opt.label}</span>
+                  </label>
+                )}
+              </For>
+            </div>
+            <p class="settings-help">
+              Coffee: the profile's temperature and what the coffee got. Coffee
+              and mix adds the machine's mix target and mix water, faded.
+            </p>
           </div>
 
           <div class="settings-field settings-field--stack">

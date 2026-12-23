@@ -21,7 +21,8 @@ const measure = (
     flow: over.flow ?? 0,
     pressure: over.pressure ?? 0,
     mixTemperature: over.mixTemperature ?? 90,
-    groupTemperature: 0,
+    groupTemperature: over.groupTemperature ?? 0,
+    targetGroupTemperature: over.targetGroupTemperature,
     profileFrame: over.profileFrame,
     targetFlow: over.targetFlow,
     targetPressure: over.targetPressure,
@@ -35,14 +36,14 @@ const rec = (measurements: GatewayShotMeasurement[]): GatewayShotRecord =>
   ({ id: 's', timestamp: '', measurements }) as GatewayShotRecord;
 
 describe('buildShotChartData', () => {
-  it('returns 9 aligned arrays (time + 5 solid + 3 dashed targets)', () => {
+  it('returns 11 aligned arrays (time + 5 solid + 3 dashed targets + the mix pair)', () => {
     const data = buildShotChartData(rec([measure()]));
-    expect(data).toHaveLength(9);
+    expect(data).toHaveLength(11);
   });
 
-  it('returns 9 empty arrays for a record with no measurements', () => {
+  it('returns 11 empty arrays for a record with no measurements', () => {
     const data = buildShotChartData(rec([]));
-    expect(data).toHaveLength(9);
+    expect(data).toHaveLength(11);
     expect(data.every((a) => (a as number[]).length === 0)).toBe(true);
   });
 
@@ -59,10 +60,25 @@ describe('buildShotChartData', () => {
         }),
       ]),
     ) as number[][];
-    // idx 6 = target pressure (raw), 7 = target flow (raw), 8 = target mix (÷10)
+    // idx 6 = target pressure (raw), 7 = target flow (raw), 8 = the coffee
+    // target (°C) — here the mix target, as the record has no coffee reading.
     expect(data[6]![0]).toBe(8.5);
     expect(data[7]![0]).toBeCloseTo(2.2);
-    expect(data[8]![0]).toBeCloseTo(9.2); // 92 ÷ 10
+    expect(data[8]![0]).toBe(92);
+  });
+
+  it('draws the coffee pair (°C), with the mix pair alongside', () => {
+    const data = buildShotChartData(
+      rec([measure({ mixTemperature: 95, targetMixTemperature: 98, groupTemperature: 87.5, targetGroupTemperature: 88 })]),
+    ) as (number | null)[][];
+    expect([data[4]![0], data[8]![0], data[9]![0], data[10]![0]]).toEqual([87.5, 88, 95, 98]);
+  });
+
+  it('without any coffee reading (older records) the mix pair stands in for it', () => {
+    const data = buildShotChartData(rec([measure({ mixTemperature: 95, targetMixTemperature: 98 })])) as (number | null)[][];
+    expect([data[4]![0], data[8]![0]]).toEqual([95, 98]);
+    expect(data[9]![0]).toBeNaN();
+    expect(data[10]![0]).toBeNull();
   });
 
   // null, not NaN: uPlot gaps only on null and joins across NaN with a line.

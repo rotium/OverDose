@@ -280,12 +280,25 @@ export interface LayerInput {
   /** Review: where brewing stopped — an unlabelled end divider. */
   endSec?: number | null;
   X: (t: number) => number;
-  /** Chart value (0–12 ruler) → y. Temperature is passed already ÷10. */
+  /** Chart value (0–12 ruler) → y. */
   Y: (v: number) => number;
   plot: { left: number; top: number; right: number; bottom: number };
+  /** Separate lanes: where pressure and flow are drawn — their exit zones,
+   *  limits and the line ahead of now. Absent: the whole plot, on `Y`. */
+  lanes?: Partial<Record<ValueKind, Lane>>;
+  /** °C → y for the step temperatures. Null: none (the temperature is
+   *  hidden). Absent: on the 0–12 ruler at ÷10. */
+  tempY?: ((celsius: number) => number) | null;
   /** e.g. "36 g"; '' for none. */
   shotTarget: string;
   measure: (text: string, size: number, weight: number) => number;
+}
+
+/** A lane's box (CSS px) and its value → y. */
+export interface Lane {
+  top: number;
+  bottom: number;
+  Y: (v: number) => number;
 }
 
 export interface StepLayer {
@@ -310,6 +323,7 @@ export const layoutStepLayer = (inp: LayerInput): StepLayer => {
   const x1Of = (sp: StepSpan, k: number) =>
     Math.min(plot.right, X(k === last && inp.running ? (inp.aheadEnd ?? inp.now ?? sp.t1) : sp.t1));
   const text = (t: Omit<Extract<LayerItem, { kind: 'text' }>, 'kind'>) => over.push({ kind: 'text', ...t });
+  const laneOf = (k: ValueKind): Lane => inp.lanes?.[k] ?? { top: plot.top, bottom: plot.bottom, Y };
 
   // Band tint per step: green for pressure steps, blue for flow, grey for the
   // preparing phase; the active one stronger.
@@ -330,7 +344,9 @@ export const layoutStepLayer = (inp: LayerInput): StepLayer => {
   // Rules: exit zones (the region that ends the step, in the watched value's
   // colour) with their threshold, and hatched limits.
   if (rules) {
-    const labelRight = { exit: -1e9, limit: -1e9 };
+    // Labels never overlap on a lane (one shared lane, or one per value).
+    const labelRight: Record<string, number> = {};
+    const track = (role: 'exit' | 'limit', k: ValueKind) => (inp.lanes ? `${role}-${k}` : role);
     spans.forEach((sp, k) => {
       const st = stepOf(sp).rule;
       if (!st) return;
@@ -338,31 +354,35 @@ export const layoutStepLayer = (inp: LayerInput): StepLayer => {
       const x1 = x1Of(sp, k);
       if (x1 - x0 < 1) return;
       if (st.exit) {
-        const yy = Y(st.exit.value);
+        const ln = laneOf(st.exit.on);
+        const yy = ln.Y(st.exit.value);
         const c = CHART_COLOR[st.exit.on];
-        const y0 = st.exit.over ? plot.top : yy;
-        const y1 = st.exit.over ? yy : plot.bottom;
+        const y0 = st.exit.over ? ln.top : yy;
+        const y1 = st.exit.over ? yy : ln.bottom;
         under.push({ kind: 'rect', x: x0, y: y0, w: x1 - x0, h: Math.max(0, y1 - y0), fill: c, alpha: ZONE_ALPHA });
         under.push({ kind: 'line', x1: x0, x2: x1, y1: yy, y2: yy, stroke: c, width: 1, alpha: ZONE_LINE_ALPHA });
         const txt = `${st.exit.over ? '>' : '<'}${fmtNum(st.exit.value)}`;
         const w = inp.measure(txt, 12.5, 600);
-        const lx = Math.max(x0 + 5, labelRight.exit + 6);
+        const id = track('exit', st.exit.on);
+        const lx = Math.max(x0 + 5, (labelRight[id] ?? -1e9) + 6);
         if (lx + w <= x1 && lx + w <= plot.right) {
-          const ty = st.exit.over ? (yy - 6 < plot.top + 12 ? yy + 15 : yy - 6) : yy + 15;
+          const ty = st.exit.over ? (yy - 6 < ln.top + 12 ? yy + 15 : yy - 6) : yy + 15;
           text({ x: lx, y: ty, text: txt, size: 12.5, weight: 600, fill: c, halo: true, role: 'exit' });
-          labelRight.exit = lx + w;
+          labelRight[id] = lx + w;
         }
       }
       if (st.limit > 0 && st.pump) {
         const kd = limitedKind(st);
-        const yy = Y(st.limit);
-        under.push({ kind: 'hatch', x: x0, y: plot.top, w: x1 - x0, h: Math.max(0, yy - plot.top), color: CHART_COLOR[kd] });
+        const ln = laneOf(kd);
+        const yy = ln.Y(st.limit);
+        under.push({ kind: 'hatch', x: x0, y: ln.top, w: x1 - x0, h: Math.max(0, yy - ln.top), color: CHART_COLOR[kd] });
         const txt = `max ${fmtNum(st.limit)}`;
         const w = inp.measure(txt, 12, 400);
-        const lx = Math.max(x0 + 5, labelRight.limit + 6);
+        const id = track('limit', kd);
+        const lx = Math.max(x0 + 5, (labelRight[id] ?? -1e9) + 6);
         if (lx + w <= x1) {
-          text({ x: lx, y: plot.top + 14, text: txt, size: 12, weight: 400, fill: CHART_COLOR[kd], italic: true, alpha: 0.85, halo: true, role: 'limit' });
-          labelRight.limit = lx + w;
+          text({ x: lx, y: ln.top + 14, text: txt, size: 12, weight: 400, fill: CHART_COLOR[kd], italic: true, alpha: 0.85, halo: true, role: 'limit' });
+          labelRight[id] = lx + w;
         }
       }
     });
@@ -382,11 +402,12 @@ export const layoutStepLayer = (inp: LayerInput): StepLayer => {
             : tEnd <= inp.now!
               ? value
               : from + (value - from) * Math.min(1, (t - inp.now!) / (tEnd - inp.now!));
+        const LY = laneOf(run.pump).Y;
         const x1 = X(inp.now);
         const xEnd = X(inp.aheadEnd);
         const x2 = Math.min(plot.right, xEnd);
-        const y1 = Y(from);
-        const yEnd = Y(at(inp.aheadEnd));
+        const y1 = LY(from);
+        const yEnd = LY(at(inp.aheadEnd));
         const y2 = xEnd > x1 ? y1 + (yEnd - y1) * ((x2 - x1) / (xEnd - x1)) : y1;
         under.push({ kind: 'line', x1, x2, y1, y2, stroke: CHART_COLOR[run.pump], width: 1, dash: [5, 4], alpha: AHEAD_ALPHA });
       }
@@ -415,7 +436,8 @@ export const layoutStepLayer = (inp: LayerInput): StepLayer => {
   }
 
   // Rules: temperature written where it changes.
-  if (rules) {
+  const tempY = inp.tempY === undefined ? (c: number) => Y(c / 10) : inp.tempY;
+  if (rules && tempY) {
     let prev: number | undefined;
     let right = -1e9;
     spans.forEach((sp, k) => {
@@ -426,7 +448,7 @@ export const layoutStepLayer = (inp: LayerInput): StepLayer => {
       const w = inp.measure(txt, 12.5, 400);
       const x = Math.max(x0Of(sp) + 4, right + 6);
       if (x + w > x1Of(sp, k) || x + w > plot.right) return;
-      text({ x, y: Y(st.temperature / 10) - 6, text: txt, size: 12.5, weight: 400, fill: TRACE_COLOR.mixTemperature, halo: true, role: 'temp' });
+      text({ x, y: tempY(st.temperature) - 6, text: txt, size: 12.5, weight: 400, fill: TRACE_COLOR.mixTemperature, halo: true, role: 'temp' });
       right = x + w;
     });
   }

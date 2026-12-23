@@ -45,6 +45,8 @@ const frame = (over: Partial<LiveShotFrame> = {}): LiveShotFrame => ({
   targetPressure: 0,
   targetFlow: 0,
   targetMixTemperature: 92,
+  groupTemperature: 88,
+  targetGroupTemperature: 88,
   machineTimestamp: '2026-05-22T08:00:00.000Z',
   substate: 'idle',
   profileFrame: 0,
@@ -403,7 +405,7 @@ describe('LiveEspressoView', () => {
         screen.getByTestId('legend-toggle-weightFlow'),
       ).toHaveAttribute('aria-pressed', 'false');
       // Others stay visible.
-      for (const key of ['pressure', 'flow', 'weight', 'mixTemp', 'targets']) {
+      for (const key of ['pressure', 'flow', 'weight', 'temp', 'targets']) {
         expect(screen.getByTestId(`legend-toggle-${key}`)).toHaveAttribute(
           'aria-pressed',
           'true',
@@ -427,7 +429,7 @@ describe('LiveEspressoView', () => {
         expect(labels).toContain('flow');
         expect(labels).toContain('weight flow');
         expect(labels).toContain('weight');
-        expect(labels).toContain('mix temp');
+        expect(labels).toContain('temp');
         expect(labels).toContain('targets');
       });
     });

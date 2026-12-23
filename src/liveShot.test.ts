@@ -17,6 +17,8 @@ const frame = (over: Partial<LiveShotFrame> = {}): LiveShotFrame => ({
   targetPressure: 0,
   targetFlow: 0,
   targetMixTemperature: 92,
+  groupTemperature: 88,
+  targetGroupTemperature: 88,
   machineTimestamp: '2026-05-22T08:00:00.000Z',
   substate: 'idle',
   profileFrame: 0,

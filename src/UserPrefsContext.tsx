@@ -25,7 +25,9 @@ import {
   DEFAULT_STEAM_MODE,
   DEFAULT_STEAM_PURGE_STRATEGY,
   DEFAULT_STEAM_TARGET_TEMP,
-  DEFAULT_TRACE_VISIBILITY,
+  DEFAULT_SHOT_TEMPERATURE,
+  SHOT_TEMPERATURES,
+  loadTraceVisibility,
   DEFAULT_PROFILE_CHART_STEPS_THUMBNAIL,
   DEFAULT_PROFILE_STEP_LIST,
   DEFAULT_PROFILE_CHART_RULES,
@@ -34,6 +36,7 @@ import {
   sanitizeProfileChart,
   type ProfileChartOptions,
   type ProfileStepList,
+  type ShotTemperature,
   DEFAULT_RECIPE_SORT_MODE,
   DEFAULT_WATER_UNIT,
   type AutoStopMode,
@@ -109,7 +112,8 @@ interface PersistedPrefs {
   waterUnit?: WaterUnit;
   waterWarnMm?: number;
   chartSmoothing?: ChartSmoothing;
-  traceVisibility?: TraceVisibility;
+  traceVisibility?: Partial<TraceVisibility> & { mixTemp?: boolean };
+  shotTemperature?: ShotTemperature;
   profileChart?: Partial<ProfileChartOptions>;
   profileStepList?: ProfileStepList;
   profileChartRules?: boolean;
@@ -149,6 +153,9 @@ export interface UserPrefsContextValue {
   setRecipeSortMode: (m: RecipeSortMode) => void;
   /** Update a single trace flag without rebuilding the whole object inline. */
   setTraceVisible: (k: keyof TraceVisibility, v: boolean) => void;
+  /** Which temperatures the shot chart draws. See {@link ShotTemperature}. */
+  shotTemperature: Accessor<ShotTemperature>;
+  setShotTemperature: (v: ShotTemperature) => void;
   /** How the full-size profile chart (profile picker) is drawn. See
    *  {@link ProfileChartOptions}. */
   profileChart: Accessor<ProfileChartOptions>;
@@ -284,9 +291,14 @@ export const UserPrefsProvider: Component<UserPrefsProviderProps> = (p) => {
     initial.recipeSortMode ?? DEFAULT_RECIPE_SORT_MODE,
   );
   const [traceVisibility, setTraceVisibility] = createSignal<TraceVisibility>(
-    // Merge over the defaults so keys added after a user's prefs were saved
-    // (e.g. `steps`) take their default rather than reading as undefined/off.
-    { ...DEFAULT_TRACE_VISIBILITY, ...initial.traceVisibility },
+    // Over the defaults, so keys added after a user's prefs were saved (e.g.
+    // `steps`) take their default; an old `mixTemp` carries over to `temp`.
+    loadTraceVisibility(initial.traceVisibility),
+  );
+  const [shotTemperature, setShotTemperature] = createSignal<ShotTemperature>(
+    SHOT_TEMPERATURES.includes(initial.shotTemperature as ShotTemperature)
+      ? (initial.shotTemperature as ShotTemperature)
+      : DEFAULT_SHOT_TEMPERATURE,
   );
   const [profileChart, setProfileChart] = createSignal<ProfileChartOptions>(
     sanitizeProfileChart(initial.profileChart),
@@ -376,6 +388,7 @@ export const UserPrefsProvider: Component<UserPrefsProviderProps> = (p) => {
       waterWarnMm: waterWarnMm(),
       chartSmoothing: chartSmoothing(),
       traceVisibility: traceVisibility(),
+      shotTemperature: shotTemperature(),
       profileChart: profileChart(),
       profileStepList: profileStepList(),
       profileChartRules: profileChartRules(),
@@ -551,6 +564,8 @@ export const UserPrefsProvider: Component<UserPrefsProviderProps> = (p) => {
     traceVisibility,
     setTraceVisibility,
     setTraceVisible,
+    shotTemperature,
+    setShotTemperature,
     profileChart,
     setProfileChartOption,
     profileStepList,

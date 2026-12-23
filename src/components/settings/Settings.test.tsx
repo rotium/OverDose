@@ -163,9 +163,18 @@ describe('Settings', () => {
     it('toggling a trace checkbox updates the context', () => {
       const { prefs } = setup();
       fireEvent.click(screen.getByRole('tab', { name: 'App' }));
-      const before = prefs.traceVisibility().mixTemp;
-      fireEvent.click(screen.getByRole('checkbox', { name: 'Mix temp' }));
-      expect(prefs.traceVisibility().mixTemp).toBe(!before);
+      const before = prefs.traceVisibility().temp;
+      fireEvent.click(screen.getByRole('checkbox', { name: 'Temperature' }));
+      expect(prefs.traceVisibility().temp).toBe(!before);
+    });
+
+    it('the temperature choice and the shared lanes setting update the context', () => {
+      const { prefs } = setup();
+      fireEvent.click(screen.getByRole('tab', { name: 'App' }));
+      fireEvent.click(screen.getByTestId('pref-shot-temperature-mix'));
+      expect(prefs.shotTemperature()).toBe('mix');
+      fireEvent.click(screen.getByTestId('pref-chart-lanes-separate'));
+      expect(prefs.profileChart().lanes).toBe('separate');
     });
 
     it('toggles the step-boundaries default', () => {

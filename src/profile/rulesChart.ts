@@ -188,7 +188,12 @@ interface Lane {
   top: number;
   h: number;
   max: number;
+  /** The lane's floor value (0 unless said: the temperature lane's is 75 °C). */
+  min?: number;
 }
+
+/** The temperature lane's scale, °C — the same as the shot chart's. */
+const TEMP_LANE: { min: number; max: number } = { min: 75, max: 100 };
 
 /** Layout options: the Display settings, plus two the chart sets itself. */
 export interface ChartOptions extends ProfileChartOptions {
@@ -298,21 +303,27 @@ export const buildRulesChart = (
   const nameRowsUsed = Math.max(o.corner ? 2 : 1, ...names.map((n) => n.row + 1));
   const hdr = steps.length ? 8 + nameRowsUsed * NAME_ROW : 0;
 
-  // Lanes: one shared 0–12 scale, or pressure (0–12) above flow (0–10).
-  // Temperature always rides the pressure lane at ÷10.
+  // Lanes: one shared 0–12 scale (temperature on it at ÷10), or pressure
+  // (0–12) above flow (0–10) above temperature (75–100 °C, when drawn as a
+  // line) — as on the shot chart.
   const top = hdr + 6;
   const PH = W < 600 ? 150 : 180;
   const LP: Lane =
     o.lanes === 'separate' ? { top, h: Math.round(PH * 0.62), max: 12 } : { top, h: PH, max: 12 };
   const LF: Lane =
     o.lanes === 'separate' ? { top: LP.top + LP.h + 16, h: Math.round(PH * 0.45), max: 10 } : LP;
-  const lane = (k: ValueKind | 'temperature') => (k === 'flow' ? LF : LP);
+  const LT: Lane | null =
+    o.lanes === 'separate' && o.temperature === 'line'
+      ? { top: LF.top + LF.h + 16, h: Math.round(PH * 0.3), min: TEMP_LANE.min, max: TEMP_LANE.max }
+      : null;
+  const lane = (k: ValueKind | 'temperature') => (k === 'flow' ? LF : k === 'temperature' && LT ? LT : LP);
   const Y = (k: ValueKind | 'temperature', v: number) => {
     const ln = lane(k);
-    const val = k === 'temperature' ? v / 10 : v;
-    return ln.top + ln.h - (Math.min(Math.max(val, 0), ln.max) / ln.max) * ln.h;
+    const val = k === 'temperature' && !LT ? v / 10 : v;
+    const lo = ln.min ?? 0;
+    return ln.top + ln.h - ((Math.min(Math.max(val, lo), ln.max) - lo) / (ln.max - lo)) * ln.h;
   };
-  const plotBottom = LF.top + LF.h;
+  const plotBottom = (LT ?? LF).top + (LT ?? LF).h;
 
   // Rows under the chart.
   let y = plotBottom;
@@ -341,9 +352,9 @@ export const buildRulesChart = (
   });
 
   // Frame, grid and scale — or just a baseline.
-  const lanes: [ValueKind, Lane, number[]][] =
+  const lanes: [ValueKind | 'temperature', Lane, number[]][] =
     o.lanes === 'separate'
-      ? [['pressure', LP, [0, 3, 6, 9, 12]], ['flow', LF, [0, 5, 10]]]
+      ? [['pressure', LP, [0, 3, 6, 9, 12]], ['flow', LF, [0, 5, 10]], ...(LT ? [['temperature', LT, [80, 90, 100]] as [ValueKind | 'temperature', Lane, number[]]] : [])]
       : [['pressure', LP, [0, 3, 6, 9, 12]]];
   for (const [k, ln, ticks] of lanes) {
     if (o.axis === 'grid') {
@@ -354,7 +365,9 @@ export const buildRulesChart = (
         text({ x: L - 5, y: ty + 3, text: String(tk), size: 10, fill: '#777', anchor: 'end', role: 'tick' });
       }
       if (o.lanes === 'separate') {
-        text({ x: L + 4, y: ln.top + 11, text: UNIT[k], size: 10, fill: CHART_COLOR[k], weight: 600, role: 'unit' });
+        // The temperature's unit sits at the right: its first step's ° label is at the left.
+        if (k === 'temperature') text({ x: W - R - 4, y: ln.top + 11, text: '°C', size: 10, fill: CHART_COLOR[k], weight: 600, anchor: 'end', role: 'unit' });
+        else text({ x: L + 4, y: ln.top + 11, text: UNIT[k], size: 10, fill: CHART_COLOR[k], weight: 600, role: 'unit' });
       }
     } else {
       items.push({ kind: 'line', x1: L, x2: W - R, y1: ln.top + ln.h, y2: ln.top + ln.h, stroke: '#444', width: 1, role: 'grid' });

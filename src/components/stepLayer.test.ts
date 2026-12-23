@@ -215,6 +215,42 @@ describe('layoutStepLayer', () => {
     expect(ahead).toMatchObject({ x1: 190, x2: 290, y1: 290 - 9 * 20, y2: 290 - 9 * 20, width: 1, dash: [5, 4] });
   });
 
+  it('separate lanes: each value\'s zone, limit and line ahead sit in its own lane', () => {
+    // Pressure lane y 50…150 (0–12), flow lane y 170…230 (0–10), temperature lane
+    // 250…290 (75–100 °C).
+    const lanes = {
+      pressure: { top: 50, bottom: 150, Y: (v: number) => 150 - (v / 12) * 100 },
+      flow: { top: 170, bottom: 230, Y: (v: number) => 230 - (v / 10) * 60 },
+    };
+    const tempY = (c: number) => 290 - ((c - 75) / 25) * 40;
+    const { over, under } = layoutStepLayer(base({ lanes, tempY }));
+    // Fill's >3 bar exit: from the pressure lane's top down to 3 bar in it.
+    const zone = under.find((i) => i.kind === 'rect' && !i.radius) as Extract<LayerItem, { kind: 'rect' }>;
+    expect(zone).toMatchObject({ y: 50, h: 150 - 25 - 50 });
+    // Pour holds 9 bar ahead of now: in the pressure lane.
+    const ahead = under.find((i) => i.kind === 'line' && i.alpha === 0.3);
+    expect(ahead).toMatchObject({ y1: 150 - 75, y2: 150 - 75 });
+    // 92° written in the temperature lane.
+    expect(texts(over, 'temp')[0]!.y).toBeCloseTo(tempY(92) - 6);
+  });
+
+  it('a flow limit hatches the flow lane; no temperature labels when it is hidden', () => {
+    const limited = layerSteps([
+      { name: 'Pour', pump: 'pressure', pressure: 9, seconds: 30, temperature: 92, limiter: { value: 3.5, range: 0.2 } },
+    ]);
+    const lanes = {
+      pressure: { top: 50, bottom: 150, Y: (v: number) => 150 - (v / 12) * 100 },
+      flow: { top: 170, bottom: 230, Y: (v: number) => 230 - (v / 10) * 60 },
+    };
+    const { over, under } = layoutStepLayer(
+      base({ steps: limited, spans: [{ frame: 0, t0: 0, t1: 15, i0: 0, i1: 150 }], ends: [null], active: 0, lanes, tempY: null }),
+    );
+    const hatch = under.find((i) => i.kind === 'hatch') as Extract<LayerItem, { kind: 'hatch' }>;
+    expect(hatch).toMatchObject({ y: 170, h: 230 - 3.5 * 6 - 170 });
+    expect(texts(over, 'limit')[0]!.y).toBe(170 + 14);
+    expect(texts(over, 'temp')).toEqual([]);
+  });
+
   it('carries the machine\'s target ahead of now, not the profile\'s', () => {
     const { under } = layoutStepLayer(base({ runTarget: 6 }));
     const ahead = under.find((i) => i.kind === 'line' && i.alpha === 0.3);

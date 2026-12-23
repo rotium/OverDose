@@ -11,8 +11,11 @@ import {
 } from 'solid-js';
 import type { GatewayShotRecord } from '../api';
 import {
+  DEFAULT_PROFILE_CHART,
   DEFAULT_SHOT_CHART_RULES,
+  DEFAULT_SHOT_TEMPERATURE,
   DEFAULT_TRACE_VISIBILITY,
+  type ShotTemperature,
   type TraceKey,
   type TraceVisibility,
 } from '../prefs';
@@ -20,6 +23,19 @@ import { useUserPrefsOptional } from '../UserPrefsContext';
 import { fmtNum } from '../profile/rulesChart';
 import { TRACE_COLOR, TRACE_TRANSFORM, controlledTarget } from './chartTraces';
 import { STEP_OVERSHOOT, drawStepLine } from './chartSteps';
+import {
+  MIX_FADED,
+  SERIES_SCALE,
+  axisTicks,
+  laneLayout,
+  paintLanes,
+  paintShortfall,
+  scaleRanges,
+  seriesVisibility,
+  temperatureSeries,
+  type LaneGeom,
+  type Lanes,
+} from './chartLanes';
 import {
   LAYER_AXIS_SIZE,
   LAYER_PAD_TOP,
@@ -32,6 +48,7 @@ import {
   prepSpan,
   stepSpans,
   type EndKind,
+  type Lane,
   type LayerStep,
   type ShotSamples,
   type StepLayer,
@@ -200,21 +217,12 @@ const drawShotStepLines = (u: uPlot, boundaries: StepBoundary[], endSec: number 
  * consumer — this component only applies the visibility to the series.
  */
 
-// Which TraceVisibility flags gate each uPlot series index (1-based; 0 is x).
-// Dashed targets (6-8) show only when their primary AND the `targets` master
-// are on — mirrors the live chart's resolveSeriesVisibility.
+// Which TraceVisibility flags gate each uPlot series index (1-based; 0 is x;
+// see SERIES_SCALE) — the same rule as the live chart.
 export const seriesShow = (
   v: TraceVisibility,
-): Record<number, boolean> => ({
-  1: v.pressure,
-  2: v.flow,
-  3: v.weight,
-  4: v.mixTemp,
-  5: v.weightFlow,
-  6: v.pressure && v.targets,
-  7: v.flow && v.targets,
-  8: v.mixTemp && v.targets,
-});
+  temperature: ShotTemperature = DEFAULT_SHOT_TEMPERATURE,
+): Record<number, boolean> => seriesVisibility(v, temperature);
 
 // Missing or uncontrolled setpoints → null so uPlot draws a gap, not a
 // misleading flat line at 0. It must be null: uPlot gaps only on null and
@@ -223,41 +231,48 @@ const target = (n: number | undefined, f: (x: number) => number): number | null 
   n == null ? null : f(n);
 
 /**
- * Walk a record's measurements once into uPlot-shaped AlignedData: 9 arrays —
- * time, the five solid traces, then the three dashed setpoint overlays. Pure;
+ * Walk a record's measurements once into uPlot-shaped AlignedData: 11 arrays —
+ * time, then the ten series of SERIES_SCALE (temperatures in °C). Pure;
  * exported for testing.
  */
 export const buildShotChartData = (
   rec: GatewayShotRecord,
 ): uPlot.AlignedData => {
   if (!rec.measurements.length) {
-    return [[], [], [], [], [], [], [], [], []];
+    return SERIES_SCALE.map(() => []) as unknown as uPlot.AlignedData;
   }
-  const t0 = Date.parse(rec.measurements[0]!.machine.timestamp) / 1000;
+  const ms = rec.measurements;
+  const t0 = Date.parse(ms[0]!.machine.timestamp) / 1000;
   const ts: number[] = [];
   const pressure: number[] = [];
   const flow: number[] = [];
   const weight: number[] = [];
-  const mix: number[] = [];
   const weightFlow: number[] = [];
   const tPressure: (number | null)[] = [];
   const tFlow: (number | null)[] = [];
-  const tMix: (number | null)[] = [];
-  for (const m of rec.measurements) {
+  for (const m of ms) {
     ts.push(Date.parse(m.machine.timestamp) / 1000 - t0);
     pressure.push(TRACE_TRANSFORM.pressure(m.machine.pressure));
     flow.push(TRACE_TRANSFORM.flow(m.machine.flow));
     weight.push(m.scale ? TRACE_TRANSFORM.weight(m.scale.weight) : NaN);
-    mix.push(TRACE_TRANSFORM.mixTemperature(m.machine.mixTemperature));
     const wf = m.scale?.weightFlow;
     weightFlow.push(wf != null ? TRACE_TRANSFORM.weightFlow(wf) : NaN);
     const tp = m.machine.targetPressure;
     const tf = m.machine.targetFlow;
     tPressure.push(target(controlledTarget(tp, tf), TRACE_TRANSFORM.pressure));
     tFlow.push(target(controlledTarget(tf, tp), TRACE_TRANSFORM.flow));
-    tMix.push(target(m.machine.targetMixTemperature, TRACE_TRANSFORM.mixTemperature));
   }
-  return [ts, pressure, flow, weight, mix, weightFlow, tPressure, tFlow, tMix];
+  const temp = temperatureSeries(
+    ms.length,
+    (i) => ms[i]!.machine.groupTemperature,
+    (i) => ms[i]!.machine.targetGroupTemperature,
+    (i) => ms[i]!.machine.mixTemperature,
+    (i) => ms[i]!.machine.targetMixTemperature,
+  );
+  return [
+    ts, pressure, flow, weight, temp.coffee, weightFlow, tPressure, tFlow,
+    temp.coffeeTarget, temp.mix, temp.mixTarget,
+  ] as uPlot.AlignedData;
 };
 
 export const ShotMiniChart: Component<{
@@ -294,6 +309,11 @@ export const ShotMiniChart: Component<{
   const rules = (): boolean => prefs?.shotChartRules() ?? DEFAULT_SHOT_CHART_RULES;
   // The full step layer: on the larger (axed) charts only.
   const fullLayer = (): boolean => !!p.stepBoundaries && !!p.showAxes;
+  const temperature = (): ShotTemperature => prefs?.shotTemperature() ?? DEFAULT_SHOT_TEMPERATURE;
+  const showTemp = (): boolean => (p.visibility?.() ?? DEFAULT_TRACE_VISIBILITY).temp;
+  // Separate lanes: on the full charts only (the compact preview stays shared).
+  const separate = (): boolean => fullLayer() && (prefs?.profileChart().lanes ?? DEFAULT_PROFILE_CHART.lanes) === 'separate';
+  const lanesMode = (): Lanes => (separate() ? 'separate' : 'shared');
   // Current shot's steps, read by the uPlot hooks.
   let stepBounds: StepBoundary[] = [];
   let steps: ShotSteps | null = null;
@@ -310,17 +330,21 @@ export const ShotMiniChart: Component<{
   interface FlagSpec {
     series: number;
     visKey: TraceKey;
+    scale: string;
+    /** Extra condition (the mix pair: only with the `mix` choice). */
+    when?: () => boolean;
     color: string;
     unit: string;
     digits: number;
     toReal: (plotted: number) => number;
   }
   const FLAG_SPECS: FlagSpec[] = [
-    { series: 1, visKey: 'pressure', color: TRACE_COLOR.pressure, unit: 'bar', digits: 1, toReal: (n) => n },
-    { series: 2, visKey: 'flow', color: TRACE_COLOR.flow, unit: 'mL/s', digits: 1, toReal: (n) => n },
-    { series: 3, visKey: 'weight', color: TRACE_COLOR.weight, unit: 'g', digits: 1, toReal: (n) => n * 10 },
-    { series: 4, visKey: 'mixTemp', color: TRACE_COLOR.mixTemperature, unit: '°C', digits: 0, toReal: (n) => n * 10 },
-    { series: 5, visKey: 'weightFlow', color: TRACE_COLOR.weightFlow, unit: 'g/s', digits: 1, toReal: (n) => n },
+    { series: 1, visKey: 'pressure', scale: 'y', color: TRACE_COLOR.pressure, unit: 'bar', digits: 1, toReal: (n) => n },
+    { series: 2, visKey: 'flow', scale: 'yf', color: TRACE_COLOR.flow, unit: 'mL/s', digits: 1, toReal: (n) => n },
+    { series: 3, visKey: 'weight', scale: 'y', color: TRACE_COLOR.weight, unit: 'g', digits: 1, toReal: (n) => n * 10 },
+    { series: 4, visKey: 'temp', scale: 'yt', color: TRACE_COLOR.mixTemperature, unit: '°C', digits: 1, toReal: (n) => n },
+    { series: 5, visKey: 'weightFlow', scale: 'yf', color: TRACE_COLOR.weightFlow, unit: 'g/s', digits: 1, toReal: (n) => n },
+    { series: 9, visKey: 'temp', scale: 'yt', color: MIX_FADED, unit: '°C mix', digits: 1, toReal: (n) => n, when: () => temperature() === 'mix' },
   ];
   const SVG_NS = 'http://www.w3.org/2000/svg' as const;
   const flagEls = new Map<
@@ -497,7 +521,7 @@ export const ShotMiniChart: Component<{
     for (const spec of FLAG_SPECS) {
       const els = flagEls.get(spec.series)!;
       const plotted = u.data[spec.series]?.[idx];
-      if (!v[spec.visKey] || plotted == null || !Number.isFinite(plotted)) {
+      if (!v[spec.visKey] || (spec.when && !spec.when()) || plotted == null || !Number.isFinite(plotted)) {
         els.pill.style.display = 'none';
         els.dot.style.display = 'none';
         els.line.style.display = 'none';
@@ -505,7 +529,7 @@ export const ShotMiniChart: Component<{
         if (st) st.active = false;
         continue;
       }
-      const curveY = plotTop + u.valToPos(plotted, 'y');
+      const curveY = plotTop + u.valToPos(plotted, spec.scale);
       active.push({ spec, curveY, flagY: curveY, real: spec.toReal(plotted) });
     }
     // Vertical de-collision: walk top→bottom, push overlapping pills down.
@@ -579,6 +603,17 @@ export const ShotMiniChart: Component<{
       size: 34,
     });
     const layerOn = (): boolean => fullLayer() && showSteps() && !!steps?.spans.length;
+    const ranges = () => scaleRanges(lanesMode(), showTemp());
+    let tickLabels = new Map<number, string>();
+    // Each lane's geometry (CSS px), with separate lanes.
+    const laneGeoms = (u: uPlot): Partial<Record<'pressure' | 'flow' | 'temp', LaneGeom>> => {
+      const dpr = window.devicePixelRatio || 1;
+      const l = laneLayout(showTemp());
+      const left = u.bbox.left / dpr;
+      const right = (u.bbox.left + u.bbox.width) / dpr;
+      const geom = (scale: string, spec: LaneGeom['spec']): LaneGeom => ({ left, right, spec, Y: (v) => u.valToPos(v, scale, true) / dpr });
+      return { pressure: geom('y', l.pressure), flow: geom('yf', l.flow), ...(l.temp ? { temp: geom('yt', l.temp) } : {}) };
+    };
     const xAxis = axis('seconds');
     const layerHooks = (): uPlot.Hooks.Arrays => {
       if (!p.stepBoundaries) return {};
@@ -591,10 +626,31 @@ export const ShotMiniChart: Component<{
         drawAxes: [
           (u: uPlot) => {
             layer = null;
+            const dpr = window.devicePixelRatio || 1;
+            const lanes = separate() ? laneGeoms(u) : null;
+            if (lanes) paintLanes(u.ctx, lanes, dpr);
+            // Separate lanes, coffee only: shade where the mix water fell short.
+            if (lanes?.temp && temperature() === 'coffee') {
+              const ms = p.shot()?.measurements ?? [];
+              paintShortfall(
+                u.ctx, u.data[0], u.data[9] as (number | null)[], u.data[10] as (number | null)[],
+                (i) => ms[i]?.machine.state?.substate === 'preparingForShot',
+                (x) => u.valToPos(x, 'x', true) / dpr,
+                lanes.temp.Y,
+                dpr,
+              );
+            }
             const s = steps;
             if (!s || !layerOn()) return;
-            const dpr = window.devicePixelRatio || 1;
             const bb = u.bbox;
+            const laneOpts: { lanes?: Partial<Record<'pressure' | 'flow', Lane>>; tempY?: ((c: number) => number) | null } = lanes
+              ? {
+                  lanes: Object.fromEntries(
+                    (['pressure', 'flow'] as const).map((k) => [k, { top: lanes[k]!.Y(lanes[k]!.spec.max), bottom: lanes[k]!.Y(lanes[k]!.spec.min), Y: lanes[k]!.Y }]),
+                  ),
+                  tempY: lanes.temp ? lanes.temp.Y : null,
+                }
+              : { tempY: (c) => u.valToPos(c, 'yt', true) / dpr };
             const active = activeStepFrame == null ? -1 : s.spans.findIndex((sp) => sp.frame === activeStepFrame);
             layer = layoutStepLayer({
               spans: s.spans,
@@ -609,6 +665,7 @@ export const ShotMiniChart: Component<{
               plot: { left: bb.left / dpr, top: bb.top / dpr, right: (bb.left + bb.width) / dpr, bottom: (bb.top + bb.height) / dpr },
               shotTarget: s.shotTarget,
               measure: canvasMeasure(u.ctx),
+              ...laneOpts,
             });
             paintStepLayer(u.ctx, layer.under, dpr);
           },
@@ -633,7 +690,9 @@ export const ShotMiniChart: Component<{
       pxAlign: 0,
       scales: {
         x: { time: false },
-        y: { range: [0, 12] },
+        y: { range: () => ranges().y },
+        yf: { range: () => ranges().yf },
+        yt: { range: () => ranges().yt },
       },
       axes: p.showAxes
         ? [
@@ -646,27 +705,42 @@ export const ShotMiniChart: Component<{
                   size: () => (layerOn() ? LAYER_AXIS_SIZE : 34),
                 }
               : xAxis,
-            { ...axis(), ...(fullLayer() ? { splits: () => [0, 3, 6, 9, 12] } : {}) },
+            {
+              ...axis(),
+              ...(fullLayer()
+                ? {
+                    splits: () => {
+                      const ticks = axisTicks(lanesMode(), showTemp());
+                      tickLabels = new Map(ticks.map((tk) => [tk.at, tk.label]));
+                      return ticks.map((tk) => tk.at);
+                    },
+                    values: (_u: uPlot, splits: number[]) => splits.map((sp) => tickLabels.get(sp) ?? String(sp)),
+                  }
+                : {}),
+            },
           ]
         : [{ show: false }, { show: false }],
       series: [
         {},
-        { stroke: TRACE_COLOR.pressure, width: 1.5, points: { show: false } },
-        { stroke: TRACE_COLOR.flow, width: 1.5, points: { show: false } },
-        { stroke: TRACE_COLOR.weight, width: 1.5, points: { show: false } },
-        { stroke: TRACE_COLOR.mixTemperature, width: 1.5, points: { show: false } },
-        { stroke: TRACE_COLOR.weightFlow, width: 1.5, points: { show: false } },
+        { stroke: TRACE_COLOR.pressure, width: 1.5, points: { show: false }, scale: 'y' },
+        { stroke: TRACE_COLOR.flow, width: 1.5, points: { show: false }, scale: 'yf' },
+        { stroke: TRACE_COLOR.weight, width: 1.5, points: { show: false }, scale: 'y' },
+        { stroke: TRACE_COLOR.mixTemperature, width: 1.5, points: { show: false }, scale: 'yt' },
+        { stroke: TRACE_COLOR.weightFlow, width: 1.5, points: { show: false }, scale: 'yf' },
         // Dashed setpoint overlays — same colour as their primary trace.
-        { stroke: TRACE_COLOR.pressure, width: 1, dash: [5, 4], points: { show: false } },
-        { stroke: TRACE_COLOR.flow, width: 1, dash: [5, 4], points: { show: false } },
-        { stroke: TRACE_COLOR.mixTemperature, width: 1, dash: [5, 4], points: { show: false } },
+        { stroke: TRACE_COLOR.pressure, width: 1, dash: [5, 4], points: { show: false }, scale: 'y' },
+        { stroke: TRACE_COLOR.flow, width: 1, dash: [5, 4], points: { show: false }, scale: 'yf' },
+        { stroke: TRACE_COLOR.mixTemperature, width: 1, dash: [5, 4], points: { show: false }, scale: 'yt' },
+        // The mix pair, faded (shown with the `mix` temperature choice).
+        { stroke: MIX_FADED, width: 1.5, points: { show: false }, scale: 'yt' },
+        { stroke: MIX_FADED, width: 1, dash: [5, 4], points: { show: false }, scale: 'yt' },
       ],
       hooks: {
         ...layerHooks(),
         ...(setCursorHooks.length ? { setCursor: setCursorHooks } : {}),
       },
     };
-    chart = new uPlot(opts, [[], [], [], [], [], [], [], [], []], container);
+    chart = new uPlot(opts, SERIES_SCALE.map(() => []) as unknown as uPlot.AlignedData, container);
 
     if (p.cursorFlags) {
       buildFlags();
@@ -733,9 +807,13 @@ export const ShotMiniChart: Component<{
 
   // The steps toggle and rules/simple re-fit the chart (padding + axis height).
   let firstLayerRun = true;
+  // So do the lanes, the temperature (its lane) and its choice.
   createEffect(() => {
     showSteps();
     rules();
+    lanesMode();
+    showTemp();
+    temperature();
     if (firstLayerRun) { firstLayerRun = false; return; }
     if (!chart || !fullLayer()) return;
     chart.setSize({ width: chart.width, height: chart.height });
@@ -751,7 +829,7 @@ export const ShotMiniChart: Component<{
     const v = p.visibility?.();
     if (!chart || !v) return;
     setShowSteps(v.steps ?? true);
-    const show = seriesShow(v);
+    const show = seriesShow(v, temperature());
     for (const idx of Object.keys(show)) {
       chart.setSeries(Number(idx), { show: show[Number(idx)] });
     }
