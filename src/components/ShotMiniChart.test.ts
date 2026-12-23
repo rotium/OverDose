@@ -169,6 +169,28 @@ describe('shotEndSec', () => {
     expect(shotEndSec(r)).toBeCloseTo(26);
   });
 
+  it('a real DE1 shot that never logged its end: no end, not the leftover step', () => {
+    // The first samples still carry the previous shot's last step (6).
+    const r = rec([
+      sample(0, 6, 'preparingForShot'),
+      sample(6.5, 0, 'preinfusion'),
+      sample(11.5, 2, 'preinfusion'),
+      sample(12.5, 3, 'pouring'),
+      sample(22.8, 6, 'pouring'),
+    ]);
+    expect(shotEndSec(r)).toBeNull();
+  });
+
+  it('without state, ignores the step back from the leftover first step', () => {
+    const r = rec([
+      measure({ timestamp: iso(0), profileFrame: 6 }),
+      measure({ timestamp: iso(6), profileFrame: 0 }),
+      measure({ timestamp: iso(12), profileFrame: 2 }),
+      measure({ timestamp: iso(30), profileFrame: 0 }),
+    ]);
+    expect(shotEndSec(r)).toBeCloseTo(30);
+  });
+
   it('returns null when the shot only advances (no detectable tail)', () => {
     const r = rec([
       measure({ timestamp: iso(0), profileFrame: 0 }),

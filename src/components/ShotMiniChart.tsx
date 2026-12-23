@@ -87,19 +87,28 @@ export const shotEndSec = (rec: GatewayShotRecord): number | null => {
   const at = (m: (typeof ms)[number]): number =>
     Date.parse(m.machine.timestamp) / 1000 - t0;
   // Primary: first sample where the pour has finished.
+  let hasState = false;
   for (const m of ms) {
     const st = m.machine.state;
     if (!st) continue;
+    hasState = true;
     if (st.substate === 'pouringDone' || (st.state && st.state !== 'espresso')) {
       return at(m);
     }
   }
-  // Fallback (no per-sample state): the profileFrame stepping backward.
+  // A record with state but no finished pour has no tail to mark.
+  if (hasState) return null;
+  // Fallback (no per-sample state): the profileFrame stepping backward. A real
+  // DE1 starts the shot still reporting the previous shot's last step, so a
+  // step back while only that one step has been seen is the shot's start, not
+  // its end (as in `stepSpans`).
   let last: number | undefined;
+  let moved = false;
   for (const m of ms) {
     const f = m.machine.profileFrame;
     if (f == null) continue;
-    if (last != null && f < last) return at(m);
+    if (last != null && f < last && moved) return at(m);
+    if (last != null && f > last) moved = true;
     last = f;
   }
   return null;
