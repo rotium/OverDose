@@ -20,7 +20,6 @@ import {
   type TraceVisibility,
 } from '../prefs';
 import { useUserPrefsOptional } from '../UserPrefsContext';
-import { fmtNum } from '../profile/rulesChart';
 import { TRACE_COLOR, TRACE_TRANSFORM, controlledTarget } from './chartTraces';
 import { STEP_OVERSHOOT, drawStepLine } from './chartSteps';
 import {
@@ -152,17 +151,6 @@ export const shotSamples = (rec: GatewayShotRecord): ShotSamples => {
   };
 };
 
-/** What the recorded shot was set to stop at: its yield when it was weighed,
- *  else the profile's volume; '' for neither. */
-export const shotTargetText = (rec: GatewayShotRecord): string => {
-  const yieldG = rec.workflow?.context?.targetYield ?? 0;
-  const weighed = (rec.measurements ?? []).some((m) => Number.isFinite(m.scale?.weight ?? NaN));
-  if (weighed && yieldG > 0) return `${fmtNum(yieldG)} g`;
-  const vol = Number(rec.workflow?.profile?.target_volume ?? 0);
-  if (!weighed && vol > 0) return `${fmtNum(vol)} mL`;
-  return '';
-};
-
 /** The step layer worked out once per shot (layout is per draw). */
 interface ShotSteps {
   samples: ShotSamples;
@@ -170,7 +158,6 @@ interface ShotSteps {
   steps: LayerStep[];
   ends: (EndKind | null)[];
   endSec: number | null;
-  shotTarget: string;
 }
 
 const shotSteps = (rec: GatewayShotRecord): ShotSteps => {
@@ -186,7 +173,7 @@ const shotSteps = (rec: GatewayShotRecord): ShotSteps => {
     spans.unshift(prep);
     ends.unshift(null);
   }
-  return { samples, spans, steps, ends, endSec, shotTarget: shotTargetText(rec) };
+  return { samples, spans, steps, ends, endSec };
 };
 
 /** The compact Home preview: bare dashed lines at each step change. */
@@ -663,7 +650,6 @@ export const ShotMiniChart: Component<{
               X: (t) => u.valToPos(t, 'x', true) / dpr,
               Y: (v) => u.valToPos(v, 'y', true) / dpr,
               plot: { left: bb.left / dpr, top: bb.top / dpr, right: (bb.left + bb.width) / dpr, bottom: (bb.top + bb.height) / dpr },
-              shotTarget: s.shotTarget,
               measure: canvasMeasure(u.ctx),
               ...laneOpts,
             });

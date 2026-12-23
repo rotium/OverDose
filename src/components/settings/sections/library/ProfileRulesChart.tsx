@@ -17,7 +17,6 @@ import {
   simpleOptions,
   type ChartItem,
   type RuleStep,
-  type ShotTargets,
 } from '../../../../profile/rulesChart';
 import type { ProfileChartOptions } from '../../../../prefs';
 import { RulesToggle } from '../../../RulesToggle';
@@ -38,7 +37,6 @@ import { RulesToggle } from '../../../RulesToggle';
  */
 export interface ProfileRulesChartProps {
   steps: RuleStep[];
-  targets: ShotTargets;
   options: ProfileChartOptions;
   /** Show the rules (default) or the simple view. */
   rules?: boolean;
@@ -72,7 +70,6 @@ export const ProfileRulesChart: Component<ProfileRulesChartProps> = (p) => {
   const chart = createMemo(() =>
     buildRulesChart(
       p.steps,
-      p.targets,
       {
         ...(p.rules === false ? simpleOptions(p.options) : p.options),
         corner: !!p.onRulesChange,

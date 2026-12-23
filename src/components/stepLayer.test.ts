@@ -188,7 +188,6 @@ describe('layoutStepLayer', () => {
     X: (t) => 40 + t * 10,
     Y: (v) => 290 - v * 20,
     plot: { left: 40, top: 50, right: 640, bottom: 290 },
-    shotTarget: '36 g',
     measure: (txt) => txt.length * 7,
     ...o,
   });
@@ -208,7 +207,6 @@ describe('layoutStepLayer', () => {
     // Fill's >3 bar zone: a light tint from the top down to 3 bar.
     expect(under.filter((i) => i.kind === 'rect' && !i.radius)).toHaveLength(1);
     expect(texts(over, 'temp').map((t) => t.text)).toEqual(['92°']);
-    expect(texts(over, 'shot').map((t) => t.text)).toEqual(['shot stops at 36 g']);
     // the running step's target ahead of now, ending at the room ahead
     // (Pour is a fast step: it holds.)
     const ahead = under.find((i) => i.kind === 'line' && i.alpha === 0.3);
@@ -285,7 +283,6 @@ describe('layoutStepLayer', () => {
     expect(texts(over, 'temp')).toEqual([]);
     // Exit zones are the rects without the band's rounded corners.
     expect(under.some((i) => i.kind === 'rect' && !i.radius)).toBe(false);
-    expect(texts(over, 'shot')).toHaveLength(1);
   });
 
   it('shows the active step name in full, white and bold', () => {

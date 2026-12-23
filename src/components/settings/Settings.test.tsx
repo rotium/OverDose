@@ -192,7 +192,7 @@ describe('Settings', () => {
       expect(screen.getByRole('radio', { name: 'Compressed' })).toBeChecked();
       expect(screen.getByRole('radio', { name: 'Hatched cap' })).toBeChecked();
       expect(screen.getByRole('radio', { name: 'With rules' })).toBeChecked();
-      expect(screen.getByRole('checkbox', { name: 'Shot stops at' })).toBeChecked();
+      expect(screen.queryByRole('checkbox', { name: 'Shot stops at' })).toBeNull();
     });
 
     it('profile chart: a radio choice updates its option', () => {

@@ -31,7 +31,7 @@ const TRACE_OPTIONS: { key: keyof TraceVisibility; label: string }[] = [
   { key: 'steps', label: 'Step boundaries' },
 ];
 
-type ChoiceKey = Exclude<keyof ProfileChartOptions, 'timeRow' | 'rulesRow' | 'shotTarget' | 'lanes'>;
+type ChoiceKey = Exclude<keyof ProfileChartOptions, 'timeRow' | 'rulesRow' | 'lanes'>;
 
 /** Profile-chart choices, in display order (default first, as in
  *  `PROFILE_CHART_CHOICES`). */
@@ -58,10 +58,9 @@ const SHOT_TEMPERATURE_OPTIONS: { value: ShotTemperature; label: string }[] = [
   { value: 'mix', label: 'Coffee and mix' },
 ];
 
-const PROFILE_CHART_ROWS: { key: 'timeRow' | 'rulesRow' | 'shotTarget'; label: string }[] = [
+const PROFILE_CHART_ROWS: { key: 'timeRow' | 'rulesRow'; label: string }[] = [
   { key: 'timeRow', label: 'Max time row' },
   { key: 'rulesRow', label: 'Weight and volume row' },
-  { key: 'shotTarget', label: 'Shot stops at' },
 ];
 
 const STEP_LIST_OPTIONS: { value: ProfileStepList; label: string }[] = [

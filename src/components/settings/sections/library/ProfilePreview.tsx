@@ -164,7 +164,6 @@ export const ProfilePreview: Component<ProfilePreviewProps> = (p) => {
           <div class="profile-preview__chart-wrap">
             <ProfileRulesChart
               steps={steps()}
-              targets={targets()}
               options={prefs.profileChart()}
               rules={prefs.profileChartRules()}
               onRulesChange={prefs.setProfileChartRules}

@@ -107,7 +107,22 @@ export interface StopProgress {
   value: number;
   /** Which trigger will actually stop the shot (drives the badge). */
   trigger: StopTrigger;
+  /** Where the shot is and where it stops, in the trigger's unit (g, mL, s);
+   *  both 0 for `none`. */
+  now: number;
+  target: number;
 }
+
+/** The STOP button's second line: "24.1 / 36 g", "40 / 100 mL", "25 / 127 s";
+ *  '' when nothing stops the shot. */
+export const stopProgressText = (s: StopProgress): string => {
+  switch (s.trigger) {
+    case 'weight': return `${s.now.toFixed(1)} / ${fmtNum(s.target)} g`;
+    case 'volume': return `${Math.round(s.now)} / ${fmtNum(s.target)} mL`;
+    case 'time': return `${Math.round(s.now)} / ${Math.round(s.target)} s`;
+    default: return '';
+  }
+};
 
 export const computeStopProgress = (
   weight: number,
@@ -126,24 +141,25 @@ export const computeStopProgress = (
   // Same determinant the gateway uses: a connected scale stops on weight and
   // the volume target is ignored; without a scale it stops on volume.
   if (scaleConnected && targetWeightG > 0) {
-    const p =
-      Number.isFinite(weight) && weight > 0 ? weight / targetWeightG : 0;
-    return { value: Math.min(1, p), trigger: 'weight' };
+    const now = Number.isFinite(weight) && weight > 0 ? weight : 0;
+    return { value: Math.min(1, now / targetWeightG), trigger: 'weight', now, target: targetWeightG };
   }
   if (!scaleConnected && targetVolumeMl > 0) {
-    const p =
-      Number.isFinite(countedVolumeMl) && countedVolumeMl > 0
-        ? countedVolumeMl / targetVolumeMl
-        : 0;
-    return { value: Math.min(1, p), trigger: 'volume' };
+    const now = Number.isFinite(countedVolumeMl) && countedVolumeMl > 0 ? countedVolumeMl : 0;
+    return { value: Math.min(1, now / targetVolumeMl), trigger: 'volume', now, target: targetVolumeMl };
   }
 
   // No weight/volume stop will fire — fall back to the profile-time floor.
-  const timeP =
-    profileTotalSec > 0 && elapsedSec > 0 ? elapsedSec / profileTotalSec : 0;
-  return timeP > 0
-    ? { value: Math.min(1, timeP), trigger: 'time' }
-    : { value: 0, trigger: 'none' };
+  // Committed as soon as the profile has a time, so the button's second line
+  // doesn't appear only once the clock starts.
+  return profileTotalSec > 0
+    ? {
+        value: Math.min(1, Math.max(0, elapsedSec) / profileTotalSec),
+        trigger: 'time',
+        now: Math.max(0, elapsedSec),
+        target: profileTotalSec,
+      }
+    : { value: 0, trigger: 'none', now: 0, target: 0 };
 };
 
 /**
@@ -194,15 +210,6 @@ export const LiveEspressoView: Component<LiveEspressoViewProps> = (p) => {
     if (idx === undefined) return null;
     const st = parseRuleStep(profile()?.steps?.[idx]);
     return st ? rulesText(st) : null;
-  };
-  /** What the shot stops at, as the STOP button counts it: the yield with a
-   *  scale, else the profile's volume; '' when neither is set. */
-  const shotTarget = (): string => {
-    const yieldG = p.acc.targetYieldG();
-    if (p.scaleConnected() && yieldG > 0) return `${fmtNum(yieldG)} g`;
-    const vol = Number(profile()?.target_volume ?? 0);
-    if (!p.scaleConnected() && vol > 0) return `${fmtNum(vol)} mL`;
-    return '';
   };
   const elapsedSec = (): number | undefined => r()?.elapsedSec;
   const substateText = (): string => substateLabel(r()?.substate);
@@ -356,7 +363,6 @@ export const LiveEspressoView: Component<LiveEspressoViewProps> = (p) => {
           smoothing={prefs.chartSmoothing()}
           rules={prefs.shotChartRules}
           onRulesChange={prefs.setShotChartRules}
-          shotTarget={shotTarget}
         />
       </div>
 
@@ -441,8 +447,16 @@ export const LiveEspressoView: Component<LiveEspressoViewProps> = (p) => {
             </span>
           </Show>
           <span class="live-view__stop-content">
-            <span class="live-view__stop-glyph">■</span>
-            <span>STOP</span>
+            <span class="live-view__stop-label">
+              <span class="live-view__stop-glyph">■</span>
+              <span>STOP</span>
+            </span>
+            {/* Where the shot is toward its stop: "24.1 / 36 g". */}
+            <Show when={stopProgressText(stopProgress())}>
+              <span class="live-view__stop-progress" data-testid="live-view-stop-progress">
+                {stopProgressText(stopProgress())}
+              </span>
+            </Show>
           </span>
         </button>
       </footer>

@@ -92,8 +92,6 @@ export interface LiveShotChartProps {
   rules?: Accessor<boolean>;
   /** When set, a corner icon flips `rules`. */
   onRulesChange?: (rules: boolean) => void;
-  /** The shot's stop target for "shot stops at …" ("36 g"); '' for none. */
-  shotTarget?: Accessor<string>;
 }
 
 const X_SCALE = 'x';
@@ -180,7 +178,6 @@ const createLiveStepLayer = (
   buffers: LiveShotBuffers,
   getProfile: () => ProfileSnapshot | null,
   getRules: () => boolean,
-  getShotTarget: () => string,
   getLanes: (u: uPlot) => { lanes?: Partial<Record<'pressure' | 'flow', Lane>>; tempY?: ((c: number) => number) | null },
 ) => {
   const samples = liveStepSamples(buffers);
@@ -235,7 +232,6 @@ const createLiveStepLayer = (
         right: (bb.left + bb.width) / dpr,
         bottom: (bb.top + bb.height) / dpr,
       },
-      shotTarget: getShotTarget(),
       measure: canvasMeasure(u.ctx),
       ...getLanes(u),
     });
@@ -283,11 +279,10 @@ const buildOptions = (
   smoothing: ChartSmoothing,
   getSteps: () => boolean,
   getRules: () => boolean,
-  getShotTarget: () => string,
   look: ChartLook,
 ): uPlot.Options => {
   const separate = () => look.lanes() === 'separate';
-  const stepLayer = createLiveStepLayer(buffers, getProfile, getRules, getShotTarget, (u) =>
+  const stepLayer = createLiveStepLayer(buffers, getProfile, getRules, (u) =>
     separate()
       ? { lanes: layerLanes(laneGeoms(u, look.showTemp())), tempY: look.showTemp() ? (c) => u.valToPos(c, YT_SCALE, true) / (window.devicePixelRatio || 1) : null }
       : { tempY: (c) => u.valToPos(c, YT_SCALE, true) / (window.devicePixelRatio || 1) },
@@ -457,7 +452,6 @@ export const LiveShotChart: Component<LiveShotChartProps> = (p) => {
         p.smoothing ?? DEFAULT_CHART_SMOOTHING,
         () => p.visibility?.()?.steps ?? true,
         () => p.rules?.() ?? true,
-        () => p.shotTarget?.() ?? '',
         look,
       ),
       empty,

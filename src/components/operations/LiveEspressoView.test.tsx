@@ -136,6 +136,8 @@ describe('LiveEspressoView', () => {
       const fill = screen.getByTestId('live-view-stop-fill') as HTMLElement;
       // 25/36 ≈ 69.4%
       expect(parseFloat(fill.style.width)).toBeCloseTo(69.4, 0);
+      // …and where it is, under STOP.
+      expect(screen.getByTestId('live-view-stop-progress')).toHaveTextContent('25.0 / 36 g');
       expect(
         screen.getByTestId('live-view-stop-trigger-weight'),
       ).toBeInTheDocument();
@@ -174,6 +176,7 @@ describe('LiveEspressoView', () => {
       const fill = screen.getByTestId('live-view-stop-fill') as HTMLElement;
       // 20/50 = 40%
       expect(parseFloat(fill.style.width)).toBeCloseTo(40, 0);
+      expect(screen.getByTestId('live-view-stop-progress')).toHaveTextContent('20 / 50 mL');
       expect(
         screen.getByTestId('live-view-stop-trigger-volume'),
       ).toBeInTheDocument();

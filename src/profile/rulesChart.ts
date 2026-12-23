@@ -4,7 +4,6 @@
  * A DE1 profile step ends on whichever of its rules fires first: its time
  * (`seconds`, a maximum), a pressure/flow `exit` (checked by the machine), a
  * step `weight` (checked by the gateway, needs a scale) or a step `volume`.
- * The shot's own target weight/volume can end the whole shot in any step.
  * `curve.ts` draws only `seconds`, as if every step ran to its maximum; this
  * module draws the rules too.
  *
@@ -41,13 +40,6 @@ export interface RuleStep {
   /** Limiter on the value the step does NOT control (flow steps cap pressure,
    *  pressure steps cap flow). Can't be passed; the step keeps running. 0 = none. */
   limit: number;
-}
-
-export interface ShotTargets {
-  /** Profile target weight in grams (scale). 0 = none. */
-  weight: number;
-  /** Profile target volume in mL (no-scale fallback). 0 = none. */
-  volume: number;
 }
 
 /** Gateway JSON carries numbers, but profile files use numeric strings
@@ -106,6 +98,14 @@ export const parseRuleSteps = (steps: unknown): RuleStep[] => {
   return out;
 };
 
+/** The profile's own stop targets, for the step list's "Shot stops at" line. */
+export interface ShotTargets {
+  /** Profile target weight in grams (scale). 0 = none. */
+  weight: number;
+  /** Profile target volume in mL (no-scale fallback). 0 = none. */
+  volume: number;
+}
+
 export const parseShotTargets = (profile: {
   target_weight?: unknown;
   target_volume?: unknown;
@@ -139,8 +139,7 @@ export type TextRole =
   | 'temp'
   | 'name'
   | 'time'
-  | 'rules'
-  | 'shot';
+  | 'rules';
 
 export type ChartItem =
   | { kind: 'rect'; x: number; y: number; w: number; h: number; fill: string; fillOpacity: number; stroke?: string; role?: 'header' | 'plot' | 'zone' }
@@ -210,7 +209,7 @@ export const CORNER_PX = 26;
 /**
  * The simple view: the same chart with the rules hidden — no exit zones,
  * limits or their labels, no temperature numbers (the line stays), no
- * weight/volume row. Max time and "shot stops at" follow the settings.
+ * weight/volume row. The max time row follows the settings.
  */
 export const simpleOptions = (o: ProfileChartOptions): ChartOptions => ({
   ...o,
@@ -224,7 +223,6 @@ export const simpleOptions = (o: ProfileChartOptions): ChartOptions => ({
 
 export const buildRulesChart = (
   steps: RuleStep[],
-  targets: ShotTargets,
   o: ChartOptions,
   width: number,
 ): RulesChart => {
@@ -330,7 +328,6 @@ export const buildRulesChart = (
   let tempRowY = 0;
   let timeRowY = 0;
   let rulesRowY = 0;
-  let shotRowY = 0;
   const stepRules = (s: RuleStep) =>
     [s.weight > 0 ? `${fmtNum(s.weight)} g` : '', s.volume > 0 ? `${fmtNum(s.volume)} mL` : '']
       .filter(Boolean)
@@ -338,10 +335,6 @@ export const buildRulesChart = (
   if (o.temperature === 'row') { tempRowY = y + 16; y += 20; }
   if (o.timeRow) { timeRowY = y + 16; y += 18; }
   if (o.rulesRow && steps.some((s) => stepRules(s))) { rulesRowY = y + 15; y += 17; }
-  const shot = [targets.weight > 0 ? `${fmtNum(targets.weight)} g` : '', targets.volume > 0 ? `${fmtNum(targets.volume)} mL` : '']
-    .filter(Boolean)
-    .join(' / ');
-  if (o.shotTarget && shot) { shotRowY = y + 17; y += 20; }
   const H = y + 6;
 
   // Header tint per step: green for pressure steps, blue for flow steps.
@@ -375,7 +368,7 @@ export const buildRulesChart = (
   }
 
   // Step dividers, through the header and the rows below.
-  const dividerBottom = y - (shotRowY ? 20 : 0);
+  const dividerBottom = y;
   cols.forEach(([x0], i) => {
     if (i > 0) items.push({ kind: 'line', x1: x0, x2: x0, y1: 4, y2: dividerBottom, stroke: '#555', width: 1, dash: '4 4', opacity: 0.55, role: 'divider' });
   });
@@ -531,7 +524,6 @@ export const buildRulesChart = (
       }
     }
   });
-  if (shotRowY) text({ x: W - R, y: shotRowY, text: `shot stops at ${shot}`, size: 11, fill: TEXT, anchor: 'end', role: 'shot' });
 
   return { width: W, height: H, items };
 };

@@ -114,7 +114,6 @@ export const DEFAULT_PROFILE_CHART_STEPS_THUMBNAIL = false;
  *                    their lines).
  *  - `timeRow`     — each step's max time under the chart.
  *  - `rulesRow`    — each step's own weight/volume rules under that.
- *  - `shotTarget`  — "shot stops at …" (the profile's target weight/volume).
  */
 export interface ProfileChartOptions {
   width: 'compressed' | 'time';
@@ -126,7 +125,6 @@ export interface ProfileChartOptions {
   axis: 'grid' | 'minimal';
   timeRow: boolean;
   rulesRow: boolean;
-  shotTarget: boolean;
 }
 
 export const DEFAULT_PROFILE_CHART: ProfileChartOptions = {
@@ -139,7 +137,6 @@ export const DEFAULT_PROFILE_CHART: ProfileChartOptions = {
   axis: 'grid',
   timeRow: true,
   rulesRow: true,
-  shotTarget: true,
 };
 
 /** Allowed values of each choice field, in display order (default first). */
@@ -166,7 +163,7 @@ export const sanitizeProfileChart = (raw: unknown): ProfileChartOptions => {
       (out as unknown as Record<string, unknown>)[k] = v;
     }
   }
-  for (const k of ['timeRow', 'rulesRow', 'shotTarget'] as const) {
+  for (const k of ['timeRow', 'rulesRow'] as const) {
     if (typeof src[k] === 'boolean') out[k] = src[k] as boolean;
   }
   return out;

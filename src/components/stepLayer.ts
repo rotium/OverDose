@@ -34,11 +34,10 @@ const NAME_ROW = 15;
 export const BAND_H = 8 + 2 * NAME_ROW;
 /** Plot padding above the plot when the layer shows: the band plus a gap. */
 export const LAYER_PAD_TOP = BAND_H + 6;
-/** Time-axis area under the plot: tick numbers, the step row, the shot row. */
+/** Time-axis area under the plot: tick numbers and the step row. */
 const TICK_ROW = 22;
 const STEP_ROW = 20;
-const SHOT_ROW = 22;
-export const LAYER_AXIS_SIZE = TICK_ROW + STEP_ROW + SHOT_ROW;
+export const LAYER_AXIS_SIZE = TICK_ROW + STEP_ROW;
 /** Live, with the rules on: seconds of room the time axis keeps past now, so
  *  it never re-stretches when a step starts and the running step can be drawn
  *  on toward its max time. */
@@ -237,7 +236,7 @@ export type LayerItem =
       italic?: boolean;
       alpha?: number;
       halo?: boolean;
-      role: 'name' | 'exit' | 'limit' | 'temp' | 'running' | 'ended' | 'time' | 'shot';
+      role: 'name' | 'exit' | 'limit' | 'temp' | 'running' | 'ended' | 'time';
     };
 
 /** A profile step as the layer needs it: its name and parsed rules. */
@@ -289,8 +288,6 @@ export interface LayerInput {
   /** °C → y for the step temperatures. Null: none (the temperature is
    *  hidden). Absent: on the 0–12 ruler at ÷10. */
   tempY?: ((celsius: number) => number) | null;
-  /** e.g. "36 g"; '' for none. */
-  shotTarget: string;
   measure: (text: string, size: number, weight: number) => number;
 }
 
@@ -315,7 +312,6 @@ export const layoutStepLayer = (inp: LayerInput): StepLayer => {
   const bandTop = plot.top - LAYER_PAD_TOP + 2;
   const bandBottom = bandTop + BAND_H - 2;
   const stepRowY = plot.bottom + TICK_ROW + 14;
-  const shotRowY = plot.bottom + TICK_ROW + STEP_ROW + 16;
   const last = spans.length - 1;
   const stepOf = (sp: StepSpan): LayerStep =>
     sp.frame === PREP_FRAME ? PREP_STEP : (inp.steps[sp.frame] ?? { name: '', rule: null });
@@ -551,9 +547,6 @@ export const layoutStepLayer = (inp: LayerInput): StepLayer => {
     });
   }
 
-  if (inp.shotTarget) {
-    text({ x: plot.right, y: shotRowY, text: `shot stops at ${inp.shotTarget}`, size: 13, weight: 400, fill: TEXT, align: 'right', role: 'shot' });
-  }
   return { under, over };
 };
 
