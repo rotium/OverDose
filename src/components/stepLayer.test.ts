@@ -186,6 +186,8 @@ describe('layoutStepLayer', () => {
     expect(ended[0]!.x + '>3 bar'.length * 7).toBe(40 + 60 - 5); // ends at its step's end
     expect(texts(over, 'time')).toEqual([]);
     expect(texts(over, 'exit').map((t) => t.text)).toEqual(['>3']);
+    // Fill's >3 bar zone: a light tint from the top down to 3 bar.
+    expect(under.filter((i) => i.kind === 'rect' && !i.radius)).toHaveLength(1);
     expect(texts(over, 'temp').map((t) => t.text)).toEqual(['92°']);
     expect(texts(over, 'shot').map((t) => t.text)).toEqual(['shot stops at 36 g']);
     // the running step's target ahead of now, ending at the room ahead
@@ -206,7 +208,8 @@ describe('layoutStepLayer', () => {
     expect(texts(over, 'ended')).toEqual([]);
     expect(texts(over, 'exit')).toEqual([]);
     expect(texts(over, 'temp')).toEqual([]);
-    expect(under.some((i) => i.kind === 'rect' && i.alpha === 0.1)).toBe(false);
+    // Exit zones are the rects without the band's rounded corners.
+    expect(under.some((i) => i.kind === 'rect' && !i.radius)).toBe(false);
     expect(texts(over, 'shot')).toHaveLength(1);
   });
 

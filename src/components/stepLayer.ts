@@ -41,6 +41,13 @@ export const LAYER_AXIS_SIZE = TICK_ROW + STEP_ROW + SHOT_ROW;
  *  on toward its max time. */
 export const AHEAD_SEC = 10;
 
+/** Rules backgrounds, kept light so they don't crowd the traces: the exit
+ *  zone's tint and its line at the exit value, and the limit's hatching
+ *  (1.5 px lines every 7 px). */
+const ZONE_ALPHA = 0.06;
+const ZONE_LINE_ALPHA = 0.22;
+const HATCH_ALPHA = 0.18;
+
 const TEXT = '#ddd';
 const MUTED = '#999';
 const GREY = '#9a9a9a';
@@ -303,8 +310,8 @@ export const layoutStepLayer = (inp: LayerInput): StepLayer => {
         const c = CHART_COLOR[st.exit.on];
         const y0 = st.exit.over ? plot.top : yy;
         const y1 = st.exit.over ? yy : plot.bottom;
-        under.push({ kind: 'rect', x: x0, y: y0, w: x1 - x0, h: Math.max(0, y1 - y0), fill: c, alpha: 0.1 });
-        under.push({ kind: 'line', x1: x0, x2: x1, y1: yy, y2: yy, stroke: c, width: 1, alpha: 0.7 });
+        under.push({ kind: 'rect', x: x0, y: y0, w: x1 - x0, h: Math.max(0, y1 - y0), fill: c, alpha: ZONE_ALPHA });
+        under.push({ kind: 'line', x1: x0, x2: x1, y1: yy, y2: yy, stroke: c, width: 1, alpha: ZONE_LINE_ALPHA });
         const txt = `${st.exit.over ? '>' : '<'}${fmtNum(st.exit.value)}`;
         const w = inp.measure(txt, 12.5, 600);
         const lx = Math.max(x0 + 5, labelRight.exit + 6);
@@ -510,7 +517,7 @@ export const paintStepLayer = (ctx: CanvasRenderingContext2D, items: LayerItem[]
       ctx.rect(it.x, it.y, it.w, it.h);
       ctx.clip();
       ctx.strokeStyle = it.color;
-      ctx.globalAlpha = 0.5;
+      ctx.globalAlpha = HATCH_ALPHA;
       ctx.lineWidth = 1.5;
       ctx.beginPath();
       for (let d = -it.h; d < it.w; d += 7) {
