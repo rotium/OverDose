@@ -46,6 +46,20 @@ describe('stepSpans', () => {
     expect(sp[1]!.t1).toBeCloseTo(0.45);
   });
 
+  it('drops the previous shot\'s step reported while preparing (real DE1 sequence)', () => {
+    // From a real shot: 3 ×4 while preparingForShot, then 0, 1, 2, 3.
+    const frame = [3, 3, 3, 3, 0, 0, 1, 1, 2, 2, 3, 3];
+    const sp = stepSpans(samples({ frame }));
+    expect(sp.map((x) => x.frame)).toEqual([0, 1, 2, 3]);
+    expect(sp[0]!.i0).toBe(4);
+  });
+
+  it('still ignores the end-of-shot reset once the shot has moved on', () => {
+    const sp = stepSpans(samples({ frame: [3, 3, 0, 0, 1, 1, 0, 0] }));
+    expect(sp.map((x) => x.frame)).toEqual([0, 1]);
+    expect(sp[1]!.i1).toBe(6);
+  });
+
   it('is empty when no step was recorded', () => {
     expect(stepSpans(samples({ frame: [undefined, undefined] }))).toEqual([]);
   });
@@ -56,6 +70,20 @@ describe('inferStepEnd', () => {
     const st = step({ pump: 'flow', exit: { type: 'pressure', condition: 'over', value: 3 } });
     const s = samples({ frame: [0, 0, 0, 0, 1], p: [0.5, 1.5, 2.4, 3.1, 3.2] });
     expect(inferStepEnd(st, s, stepSpans(s)[0]!)).toBe('exit');
+  });
+
+  it('finds an exit that shows only after the step change (real DE1 lag)', () => {
+    // Real shot: "preinfusion" (exit >4 bar, max 18 s) left after 0.6 s here;
+    // the recorded pressure reads 3.2 at its last sample, 4.2 one sample later.
+    const st = step({ seconds: 18, exit: { type: 'pressure', condition: 'over', value: 4 } });
+    const s = samples({ frame: [0, 0, 0, 0, 0, 0, 1, 1, 1], p: [1.7, 1.9, 2.2, 2.4, 2.7, 3.2, 3.7, 4.2, 4.3] });
+    expect(inferStepEnd(st, s, stepSpans(s)[0]!)).toBe('exit');
+  });
+
+  it('credits the time to a step that ran its full length, even if the next step crosses its exit', () => {
+    const st = step({ seconds: 0.5, exit: { type: 'pressure', condition: 'over', value: 4 } });
+    const s = samples({ frame: [0, 0, 0, 0, 0, 0, 1, 1], p: [1, 1, 1, 1, 1, 1, 5, 6] });
+    expect(inferStepEnd(st, s, stepSpans(s)[0]!)).toBe('time');
   });
 
   it('handles an "under" exit', () => {

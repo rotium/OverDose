@@ -78,7 +78,10 @@ export interface StepSpan {
 
 /**
  * The steps a shot went through. Forward-only: DE1 steps only advance, so a
- * step index going back is the end-of-shot reset, not a step. The last step
+ * step index going back is the end-of-shot reset, not a step — except right
+ * at the start. A real machine reports the step the PREVIOUS shot ended on
+ * while preparing (e.g. 3, 3, 3, then 0, 1, 2…), so when the very first step
+ * goes back, it was left over: drop it and start from there. The last step
  * runs to `endSec` (where brewing stopped) when given, else to the last sample.
  */
 export const stepSpans = (s: ShotSamples, endSec?: number | null): StepSpan[] => {
@@ -87,6 +90,10 @@ export const stepSpans = (s: ShotSamples, endSec?: number | null): StepSpan[] =>
   for (let i = 0; i < s.n; i++) {
     const f = s.frame(i);
     if (f == null) continue;
+    if (cur && f < cur.frame && out.length === 1) {
+      out.length = 0; // the previous shot's step, reported while preparing
+      cur = null;
+    }
     if (!cur) {
       cur = { frame: f, t0: s.t(i), t1: s.t(i), i0: i, i1: i + 1 };
       out.push(cur);
@@ -110,10 +117,10 @@ export type EndKind = 'exit' | 'weight' | 'volume' | 'time';
 
 /**
  * Which rule ended a finished step. The machine doesn't report it, so check the
- * step's rules against the samples, in the order the machine would act on
- * them: its pressure/flow exit (crossed in the last samples of the step, with
- * a little slack for the sample rate), its own weight, its own volume (flow
- * integrated over the step), then its max time. Null when none fits — then
+ * step's rules against the samples: its max time when it ran its full length;
+ * otherwise its pressure/flow exit (crossed around the step change, with slack
+ * for the sample rate and lag), its own weight, then its own volume (flow
+ * integrated over the step). Null when none fits (e.g. a skipped step) — then
  * nothing is shown rather than a guess.
  */
 export const inferStepEnd = (
@@ -122,10 +129,16 @@ export const inferStepEnd = (
   span: StepSpan,
 ): EndKind | null => {
   if (!step) return null;
+  // Ran its full time: the time ended it (checked first, because the looser
+  // checks below could also match a step the next one pushes past a threshold).
+  if (span.t1 - span.t0 >= step.seconds * 0.95 - 0.25) return 'time';
   if (step.exit) {
     const get = step.exit.on === 'pressure' ? s.pressure : s.flow;
+    // The machine checks its exit on its own fast readings; the recorded
+    // samples are ~0.25 s apart and lag, so the crossing often shows only in
+    // the first samples of the next step.
     const from = Math.max(span.i0, span.i1 - 3);
-    const to = Math.min(s.n - 1, span.i1);
+    const to = Math.min(s.n - 1, span.i1 + 2);
     for (let i = from; i <= to; i++) {
       const v = get(i);
       if (!Number.isFinite(v)) continue;
@@ -146,7 +159,6 @@ export const inferStepEnd = (
     }
     if (vol >= step.volume * 0.9) return 'volume';
   }
-  if (span.t1 - span.t0 >= step.seconds * 0.95 - 0.25) return 'time';
   return null;
 };
 
