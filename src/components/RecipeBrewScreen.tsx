@@ -1640,6 +1640,7 @@ const BrewPrep: Component<{
         >
           <ProfilePicker
             purpose="shot"
+            rememberFilters
             selectedId={p.draft()?.profileId}
             onSelect={handleProfileSelect}
             onCancel={() => setProfileDialogOpen(false)}

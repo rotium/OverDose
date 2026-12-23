@@ -35,6 +35,8 @@ import {
   PROFILE_STEP_LISTS,
   sanitizeProfileChart,
   sanitizeProfilePicker,
+  sanitizePickerMemory,
+  type PickerMemory,
   type ProfilePickerOptions,
   type ProfileChartOptions,
   type ProfileStepList,
@@ -119,6 +121,7 @@ interface PersistedPrefs {
   profileChart?: Partial<ProfileChartOptions>;
   profileStepList?: ProfileStepList;
   profilePicker?: Partial<ProfilePickerOptions>;
+  brewPickerMemory?: PickerMemory;
   profileChartRules?: boolean;
   shotChartRules?: boolean;
   profileChartStepsThumbnail?: boolean;
@@ -174,6 +177,9 @@ export interface UserPrefsContextValue {
     k: K,
     v: ProfilePickerOptions[K],
   ) => void;
+  /** The brew screen's profile picker filters and folds, kept between opens. */
+  brewPickerMemory: Accessor<PickerMemory>;
+  setBrewPickerMemory: (v: PickerMemory) => void;
   /** Detail level of the step list under the profile picker's chart. */
   profileStepList: Accessor<ProfileStepList>;
   setProfileStepList: (v: ProfileStepList) => void;
@@ -316,6 +322,9 @@ export const UserPrefsProvider: Component<UserPrefsProviderProps> = (p) => {
   const [profilePicker, setProfilePicker] = createSignal<ProfilePickerOptions>(
     sanitizeProfilePicker(initial.profilePicker),
   );
+  const [brewPickerMemory, setBrewPickerMemory] = createSignal<PickerMemory>(
+    sanitizePickerMemory(initial.brewPickerMemory),
+  );
   const [profileStepList, setProfileStepList] = createSignal<ProfileStepList>(
     PROFILE_STEP_LISTS.includes(initial.profileStepList as ProfileStepList)
       ? (initial.profileStepList as ProfileStepList)
@@ -409,6 +418,7 @@ export const UserPrefsProvider: Component<UserPrefsProviderProps> = (p) => {
       profileChart: profileChart(),
       profileStepList: profileStepList(),
       profilePicker: profilePicker(),
+      brewPickerMemory: brewPickerMemory(),
       profileChartRules: profileChartRules(),
       shotChartRules: shotChartRules(),
       profileChartStepsThumbnail: profileChartStepsThumbnail(),
@@ -588,6 +598,8 @@ export const UserPrefsProvider: Component<UserPrefsProviderProps> = (p) => {
     setProfileChartOption,
     profilePicker,
     setProfilePickerOption,
+    brewPickerMemory,
+    setBrewPickerMemory,
     profileStepList,
     setProfileStepList,
     profileChartRules,

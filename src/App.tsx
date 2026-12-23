@@ -61,6 +61,7 @@ import { deviceStatus, type DevicesFrame } from './devices';
 import { createGatewayOutage } from './gatewayOutage';
 import { GatewayOfflineDialog } from './components/GatewayOfflineDialog';
 import { gatewayHttpOrigin } from './gateway';
+import { prefetchProfiles } from './profile/profileStore';
 import { createSteamController } from './steamController';
 
 // One library sync for the app: owns the local repos (the mirror) and the
@@ -230,6 +231,8 @@ const AppBody: Component<{ streams: AppStreams }> = (p) => {
   });
 
   onMount(() => {
+    // The profile list and shot counts, ahead of the first profile picker.
+    prefetchProfiles();
     const onVisible = () => {
       if (!document.hidden) armReminderTimer();
     };

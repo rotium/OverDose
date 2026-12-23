@@ -5,12 +5,12 @@ import {
   Switch,
   createEffect,
   createMemo,
-  createResource,
   createSignal,
   onCleanup,
   type Component,
 } from 'solid-js';
-import { api, type ProfileRecord } from '../../../../api';
+import type { ProfileRecord } from '../../../../api';
+import { profileList, refreshProfiles } from '../../../../profile/profileStore';
 import { ProfilePreview } from './ProfilePreview';
 import { log } from '../../../../debugLog';
 import { useUserPrefs } from '../../../../UserPrefsContext';
@@ -78,8 +78,12 @@ export interface ProfilePickerProps {
    *  calibration/cleaning setting applies (shot and recipe only). Default
    *  `browse` without `onSelect`, `recipe` with it. */
   purpose?: PickerPurpose;
-  /** Fetcher seam for tests. Defaults to `api.profiles({})`. */
+  /** Fetcher seam (tests, cleaning). Without it: the skin's shared list. */
   loadProfiles?: () => Promise<ProfileRecord[]>;
+  /** Reopen with the filters and folded groups the last open left (saved on
+   *  the device). The brew screen sets it; recipes and the Library open clean.
+   *  The search is never kept. */
+  rememberFilters?: boolean;
   /** Shot-use seam for tests. Defaults to the device-cached shot history. */
   loadUse?: () => Promise<UseTally>;
   /** "Now" for Last brewed and "3 d ago" (tests). Defaults to the clock. */
@@ -183,14 +187,27 @@ export const ProfilePicker: Component<ProfilePickerProps> = (p) => {
   const purpose = (): PickerPurpose => p.purpose ?? (p.onSelect ? 'recipe' : 'browse');
   const now = p.now ?? Date.now();
 
-  // Resource swallows its own errors and resolves to `null` so Solid
-  // doesn't leak unhandled rejections (same pattern as MachineTab).
-  const [profiles] = createResource<ProfileRecord[] | null>(() =>
-    (p.loadProfiles ?? (() => api.profiles({})))().catch((e) => {
+  // The list: undefined while there's none yet, null when the gateway failed.
+  // Without its own loader the picker uses the skin's shared list, there at
+  // once after the first load (fetched at skin start), and checks the gateway
+  // quietly behind it; an unchanged answer redraws nothing. A caller's own
+  // loader (cleaning's, tests') is fetched on each open, as before.
+  const [own, setOwn] = createSignal<ProfileRecord[] | null | undefined>(undefined);
+  const [sharedFailed, setSharedFailed] = createSignal(false);
+  if (p.loadProfiles) {
+    p.loadProfiles().then(setOwn, (e) => {
       log.warn('profile', 'profile load failed', e);
-      return null;
-    }),
-  );
+      setOwn(null);
+    });
+  } else {
+    refreshProfiles().catch((e) => {
+      log.warn('profile', 'profile refresh failed', e);
+      setSharedFailed(true);
+    });
+  }
+  const profiles = (): ProfileRecord[] | null | undefined =>
+    p.loadProfiles ? own() : (profileList() ?? (sharedFailed() ? null : undefined));
+  const waiting = () => profiles() === undefined;
 
   // Shot use: the device's last tally at once, then the gateway's (topped up).
   const [tally, setTally] = createSignal<UseTally>(p.loadUse ? {} : cachedUse());
@@ -216,7 +233,18 @@ export const ProfilePicker: Component<ProfilePickerProps> = (p) => {
   const fields = createMemo(() => visibleFields(advanced()));
 
   const [q, setQ] = createSignal('');
-  const [filters, setFilters] = createSignal<Filters>({});
+  // What the last open left, when this picker keeps it (read once, at open).
+  const memory = p.rememberFilters ? prefs.brewPickerMemory() : null;
+  const toSets = (m: Record<string, string[]>) =>
+    Object.fromEntries(Object.entries(m).map(([k, v]) => [k, new Set(v)]));
+  const toLists = (m: Record<string, ReadonlySet<string> | undefined>) =>
+    Object.fromEntries(
+      Object.entries(m)
+        .filter(([, v]) => v && v.size)
+        .map(([k, v]) => [k, [...v!]]),
+    );
+
+  const [filters, setFilters] = createSignal<Filters>(memory ? toSets(memory.filters) : {});
   /** Only the shown fields filter: switching to Simple drops the others. */
   const activeFilters = createMemo<Filters>(() => {
     const out: Filters = {};
@@ -247,7 +275,9 @@ export const ProfilePicker: Component<ProfilePickerProps> = (p) => {
 
   // Folded groups, per sort, for this open. A sort starts with "Never brewed"
   // folded on a long list, minus the group holding the pinned profile.
-  const [folded, setFolded] = createSignal<Record<string, Set<string>>>({});
+  const [folded, setFolded] = createSignal<Record<string, Set<string>>>(
+    memory ? toSets(memory.folded) : {},
+  );
   const foldedNow = createMemo<Set<string>>(() => {
     const sort = opts().sort;
     const have = folded()[sort];
@@ -256,6 +286,29 @@ export const ProfilePicker: Component<ProfilePickerProps> = (p) => {
     const pinned = pool().find((x) => x.id === p.selectedId);
     if (pinned) init.delete(groupOf(pinned, sort, now));
     return init;
+  });
+  // A kept fold never hides the profile you already have: open its group once.
+  let unfoldedPinned = false;
+  createEffect(() => {
+    if (unfoldedPinned || !memory || !pool().length) return;
+    unfoldedPinned = true;
+    const sort = opts().sort;
+    const kept = folded()[sort];
+    const pinned = pool().find((x) => x.id === p.selectedId);
+    if (!kept || !pinned) return;
+    const g = groupOf(pinned, sort, now);
+    if (!kept.has(g)) return;
+    const next = new Set(kept);
+    next.delete(g);
+    setFolded({ ...folded(), [sort]: next });
+  });
+  // Save filters and folds as they change, for the next open.
+  createEffect(() => {
+    if (!p.rememberFilters) return;
+    prefs.setBrewPickerMemory({
+      filters: toLists(filters()),
+      folded: toLists(folded()),
+    });
   });
   const setFoldedNow = (next: Set<string>) =>
     setFolded({ ...folded(), [opts().sort]: next });
@@ -336,6 +389,74 @@ export const ProfilePicker: Component<ProfilePickerProps> = (p) => {
   const showTypeTag = (x: PickerProfile) =>
     x.type !== 'espresso' && activeFilters().type?.size !== 1;
 
+  /** Until the first list arrives: the real bar (it needs no profiles) shown
+   *  inert, and grey shapes where the rows and the profile go, so the layout
+   *  is final from the first frame and only the contents fill in. */
+  const SKELETON_WIDTHS = [62, 48, 70, 55, 66, 44, 58, 72, 50, 64, 46, 60];
+  const Placeholder: Component = () => (
+    <>
+      <div class="profile-picker__bar" aria-hidden="true">
+        <span class="profile-picker__search">
+          <SearchIcon />
+          <input type="search" placeholder="Search" disabled tabindex="-1" />
+        </span>
+        <For each={fields()}>
+          {(f) => (
+            <span class="profile-picker__fbtn">
+              <span class="profile-picker__fbtn-text">{filterButtonText(f, undefined).text}</span>
+              <span class="profile-picker__caret">▾</span>
+            </span>
+          )}
+        </For>
+        <span class="profile-picker__fbtn profile-picker__sort">
+          <SortIcon />
+          <span class="profile-picker__fbtn-text">{sortLabel()}</span>
+          <span class="profile-picker__caret">▾</span>
+        </span>
+      </div>
+      <div
+        class="profile-picker__split profile-picker__skeleton"
+        data-testid="profile-picker-loading"
+        role="status"
+        aria-label="Loading profiles"
+      >
+        <div class="profile-picker__listcol" aria-hidden="true">
+          <div class="profile-picker__count">
+            <span class="sk" style={{ width: '80px', height: '10px' }} />
+          </div>
+          <ul class="profile-picker__list">
+            <For each={SKELETON_WIDTHS}>
+              {(w) => (
+                <li class="profile-row">
+                  <div class="profile-row__inner">
+                    <Show when={opts().thumbnails}>
+                      <span class="sk sk--thumb" />
+                    </Show>
+                    <div class="profile-row__text">
+                      <span class="sk" style={{ width: `${w}%`, height: '12px', margin: '3px 0 7px' }} />
+                      <span class="sk-line">
+                        <span class="sk" style={{ width: '28%', height: '9px' }} />
+                        <span class="sk" style={{ width: '24%', height: '9px' }} />
+                      </span>
+                    </div>
+                  </div>
+                </li>
+              )}
+            </For>
+          </ul>
+        </div>
+        <div class="profile-picker__detail sk-detail" aria-hidden="true">
+          <span class="sk" style={{ width: '46%', height: '20px' }} />
+          <span class="sk" style={{ width: '22%', height: '11px', 'margin-top': '9px' }} />
+          <span class="sk" style={{ width: '34%', height: '11px', 'margin-top': '8px' }} />
+          <span class="sk" style={{ height: '190px', 'margin-top': '14px', 'border-radius': '6px' }} />
+          <span class="sk" style={{ width: '90%', height: '11px', 'margin-top': '16px' }} />
+          <span class="sk" style={{ width: '80%', height: '11px', 'margin-top': '8px' }} />
+        </div>
+      </div>
+    </>
+  );
+
   const Row: Component<{ x: PickerProfile }> = (r) => (
     <li
       class="profile-row"
@@ -409,10 +530,8 @@ export const ProfilePicker: Component<ProfilePickerProps> = (p) => {
       data-testid="profile-picker"
     >
       <Switch>
-        <Match when={profiles.loading}>
-          <p class="profile-picker__status" data-testid="profile-picker-loading">
-            Loading profiles…
-          </p>
+        <Match when={waiting()}>
+          <Placeholder />
         </Match>
         <Match when={profiles() === null}>
           <p
@@ -662,7 +781,7 @@ export const ProfilePicker: Component<ProfilePickerProps> = (p) => {
           </div>
         </Match>
       </Switch>
-      <Show when={isSelectMode() && all().length > 0}>
+      <Show when={isSelectMode() && (waiting() || all().length > 0)}>
         <footer class="profile-picker__footer" data-testid="profile-picker-footer">
           <Show when={NOTE[purpose()]}>
             <span class="profile-picker__note" data-testid="profile-picker-note">
@@ -682,7 +801,7 @@ export const ProfilePicker: Component<ProfilePickerProps> = (p) => {
             class="btn btn--primary"
             data-testid="profile-picker-choose"
             onClick={handleChoose}
-            disabled={previewedId() === undefined}
+            disabled={waiting() || previewedId() === undefined}
           >
             Choose
           </button>

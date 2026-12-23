@@ -212,6 +212,36 @@ export const sanitizeProfilePicker = (raw: unknown): ProfilePickerOptions => {
 };
 
 /**
+ * What the brew screen's profile picker had set when it last closed, so it
+ * reopens the same way: the ticked values per filter field, and the folded
+ * groups per sort. Not the search text (a one-off that would quietly hide
+ * profiles). Device-local.
+ */
+export interface PickerMemory {
+  filters: Record<string, string[]>;
+  folded: Record<string, string[]>;
+}
+
+export const EMPTY_PICKER_MEMORY: PickerMemory = { filters: {}, folded: {} };
+
+const stringLists = (raw: unknown): Record<string, string[]> => {
+  const out: Record<string, string[]> = {};
+  if (!raw || typeof raw !== 'object') return out;
+  for (const [k, v] of Object.entries(raw as Record<string, unknown>)) {
+    if (Array.isArray(v)) {
+      const list = v.filter((x): x is string => typeof x === 'string');
+      if (list.length) out[k] = list;
+    }
+  }
+  return out;
+};
+
+export const sanitizePickerMemory = (raw: unknown): PickerMemory => {
+  const src = (raw && typeof raw === 'object' ? raw : {}) as Record<string, unknown>;
+  return { filters: stringLists(src.filters), folded: stringLists(src.folded) };
+};
+
+/**
  * Step list under the profile picker's chart: `name` (name and max time),
  * `rules` (adds the step's target and every rule that can end it), or `full`
  * (adds jump/ramp, temperature and limiter). Default `rules`.

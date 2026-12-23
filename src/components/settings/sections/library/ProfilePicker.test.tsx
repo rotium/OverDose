@@ -7,6 +7,8 @@ import {
 } from '@solidjs/testing-library';
 import { within } from '@solidjs/testing-library';
 import type { JSX } from 'solid-js';
+import { api } from '../../../../api';
+import { profileList, refreshProfiles, resetProfileStore } from '../../../../profile/profileStore';
 import { ProfilePicker } from './ProfilePicker';
 import type { ProfileRecord } from '../../../../api';
 import { UserPrefsProvider } from '../../../../UserPrefsContext';
@@ -21,9 +23,16 @@ vi.mock('../../../../profile/profileUse', async (orig) => ({
 
 // The picker reads its settings from the prefs; wrap every render in a
 // provider, optionally seeded with stored prefs.
-const render = (factory: () => JSX.Element, stored?: Record<string, unknown>) => {
-  const storage = new MemoryStorage();
-  if (stored) storage.setItem('starter-skin.prefs.v1', JSON.stringify(stored));
+const render = (
+  factory: () => JSX.Element,
+  stored?: Record<string, unknown>,
+  storage = new MemoryStorage(),
+) => {
+  if (stored) {
+    // Over what's already stored, so a reopen keeps what the last one saved.
+    const had = JSON.parse(storage.getItem('starter-skin.prefs.v1') ?? '{}');
+    storage.setItem('starter-skin.prefs.v1', JSON.stringify({ ...had, ...stored }));
+  }
   return solidRender(() => (
     <UserPrefsProvider storage={storage}>{factory()}</UserPrefsProvider>
   ));
@@ -76,6 +85,33 @@ describe('ProfilePicker', () => {
       expect(
         screen.getByTestId('profile-picker-loading'),
       ).toBeInTheDocument();
+    });
+
+    it('while loading, the bar and footer are in place and Choose waits', () => {
+      render(() => (
+        <ProfilePicker purpose="shot" onSelect={() => {}} selectedId={userProfile.id} loadProfiles={() => new Promise(() => {})} />
+      ));
+      expect(screen.getByTestId('profile-picker-loading')).toBeInTheDocument();
+      expect(screen.getByTestId('profile-picker-footer')).toBeInTheDocument();
+      expect(screen.getByTestId('profile-picker-choose')).toBeDisabled();
+    });
+
+    it('with the shared list already loaded, opens straight onto it', async () => {
+      resetProfileStore();
+      const list = [defaultProfile, userProfile];
+      await refreshProfiles(() => Promise.resolve(list));
+      const spy = vi.spyOn(api, 'profiles').mockResolvedValue([defaultProfile, userProfile]);
+      render(() => <ProfilePicker />);
+      expect(screen.queryByTestId('profile-picker-loading')).toBeNull();
+      expect(screen.getByTestId(`profile-row-${userProfile.id}`)).toBeInTheDocument();
+      // It still checks the gateway behind the list.
+      expect(spy).toHaveBeenCalledTimes(1);
+      // The same answer keeps the same list, so nothing redraws.
+      await refreshProfiles();
+      expect(spy).toHaveBeenCalledTimes(1);
+      expect(profileList()).toBe(list);
+      spy.mockRestore();
+      resetProfileStore();
     });
 
     it('renders an error status when the fetch rejects', async () => {
@@ -440,6 +476,70 @@ describe('ProfilePicker', () => {
       await waitFor(() => screen.getByTestId('profile-picker-list'));
       expect(screen.queryByTestId('profile-group-Never brewed')).toBeNull();
       expect(rowIds()).toHaveLength(4);
+    });
+  });
+
+  describe('kept filters (brew screen)', () => {
+    const pour = mkProfile({ id: 'p-pour', profile: { title: 'Pour', beverage_type: 'pourover' } });
+    const load = () => Promise.resolve([defaultProfile, userProfile, pour]);
+    const count = () => screen.getByTestId('profile-picker-count');
+
+    it('reopens with the filters, but not the search', async () => {
+      const storage = new MemoryStorage();
+      const first = render(() => <ProfilePicker rememberFilters purpose="shot" onSelect={() => {}} loadProfiles={load} />, undefined, storage);
+      await waitFor(() => screen.getByTestId('profile-picker-bar'));
+      fireEvent.click(screen.getByTestId('profile-filter-type'));
+      fireEvent.click(screen.getByTestId('profile-filter-type-espresso'));
+      fireEvent.input(screen.getByTestId('profile-picker-search'), { target: { value: 'latte' } });
+      expect(count()).toHaveTextContent('1 of 3');
+      first.unmount();
+
+      render(() => <ProfilePicker rememberFilters purpose="shot" onSelect={() => {}} loadProfiles={load} />, undefined, storage);
+      await waitFor(() => screen.getByTestId('profile-picker-bar'));
+      expect(count()).toHaveTextContent('2 of 3');
+      expect(screen.getByTestId('profile-filter-type')).toHaveTextContent('Espresso');
+      expect(screen.getByTestId('profile-picker-search')).toHaveValue('');
+    });
+
+    it('a picker that does not keep them opens clean', async () => {
+      const storage = new MemoryStorage();
+      const first = render(() => <ProfilePicker rememberFilters purpose="shot" onSelect={() => {}} loadProfiles={load} />, undefined, storage);
+      await waitFor(() => screen.getByTestId('profile-picker-bar'));
+      fireEvent.click(screen.getByTestId('profile-filter-type'));
+      fireEvent.click(screen.getByTestId('profile-filter-type-espresso'));
+      first.unmount();
+
+      render(() => <ProfilePicker purpose="recipe" onSelect={() => {}} loadProfiles={load} />, undefined, storage);
+      await waitFor(() => screen.getByTestId('profile-picker-bar'));
+      expect(count()).toHaveTextContent('3 of 3');
+    });
+
+    it('keeps folded groups, but opens the one holding the current profile', async () => {
+      const storage = new MemoryStorage();
+      const open = (selectedId?: string) =>
+        render(
+          () => <ProfilePicker rememberFilters purpose="shot" selectedId={selectedId} onSelect={() => {}} loadProfiles={load} />,
+          { profilePicker: { sort: 'type' } },
+          storage,
+        );
+      const first = open();
+      await waitFor(() => screen.getByTestId('profile-group-Pour-over'));
+      fireEvent.click(screen.getByTestId('profile-group-Espresso'));
+      fireEvent.click(screen.getByTestId('profile-group-Pour-over'));
+      first.unmount();
+
+      const second = open();
+      await waitFor(() => screen.getByTestId('profile-group-Espresso'));
+      expect(screen.getByTestId('profile-group-Espresso')).toHaveAttribute('aria-expanded', 'false');
+      expect(screen.getByTestId('profile-group-Pour-over')).toHaveAttribute('aria-expanded', 'false');
+      second.unmount();
+
+      open(userProfile.id);
+      await waitFor(() => screen.getByTestId('profile-group-Espresso'));
+      await waitFor(() =>
+        expect(screen.getByTestId('profile-group-Espresso')).toHaveAttribute('aria-expanded', 'true'),
+      );
+      expect(screen.getByTestId('profile-group-Pour-over')).toHaveAttribute('aria-expanded', 'false');
     });
   });
 

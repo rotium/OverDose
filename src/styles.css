@@ -2317,6 +2317,34 @@ html {
 .profile-picker--browse { --picker-list-w: 330px; }
 .profile-picker--browse.profile-picker--no-thumbs { --picker-list-w: 250px; }
 
+/* Until the first list arrives: grey shapes in the final layout. */
+.profile-picker__skeleton .sk,
+.profile-picker__skeleton .sk-detail .sk {
+  display: block;
+  background: #262626;
+  border-radius: 4px;
+  animation: picker-pulse 1.4s ease-in-out infinite;
+}
+.profile-picker__skeleton .sk--thumb {
+  flex: 0 0 auto;
+  width: 66px;
+  height: 30px;
+  border-radius: 5px;
+}
+.profile-picker__skeleton .sk-line {
+  display: flex;
+  justify-content: space-between;
+}
+.profile-picker__skeleton .sk-detail { padding: 16px 20px; overflow: hidden; }
+.profile-picker__skeleton .profile-picker__list { overflow: hidden; }
+@keyframes picker-pulse {
+  0%, 100% { opacity: 1; }
+  50% { opacity: 0.55; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .profile-picker__skeleton .sk { animation: none; }
+}
+
 .profile-picker__status {
   margin: 0;
   padding: 1.5rem 1.25rem;
