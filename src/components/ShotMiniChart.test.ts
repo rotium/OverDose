@@ -3,8 +3,10 @@ import {
   buildShotChartData,
   seriesShow,
   shotEndSec,
+  shotSamples,
   shotStepBoundaries,
 } from './ShotMiniChart';
+import { prepSpan, stepSpans } from './stepLayer';
 import { DEFAULT_TRACE_VISIBILITY } from '../prefs';
 import type { GatewayShotMeasurement, GatewayShotRecord } from '../api';
 
@@ -63,11 +65,12 @@ describe('buildShotChartData', () => {
     expect(data[8]![0]).toBeCloseTo(9.2); // 92 ÷ 10
   });
 
-  it('emits NaN for missing target setpoints (older records) so the line gaps', () => {
-    const data = buildShotChartData(rec([measure({ pressure: 9 })])) as number[][];
-    expect(Number.isNaN(data[6]![0]!)).toBe(true);
-    expect(Number.isNaN(data[7]![0]!)).toBe(true);
-    expect(Number.isNaN(data[8]![0]!)).toBe(true);
+  // null, not NaN: uPlot gaps only on null and joins across NaN with a line.
+  it('emits null for missing target setpoints (older records) so the line gaps', () => {
+    const data = buildShotChartData(rec([measure({ pressure: 9 })]));
+    expect(data[6]![0]).toBeNull();
+    expect(data[7]![0]).toBeNull();
+    expect(data[8]![0]).toBeNull();
   });
 
   it('gaps the target a step does not control (the DE1 sends 0 for it)', () => {
@@ -77,11 +80,11 @@ describe('buildShotChartData', () => {
         measure({ targetPressure: 6, targetFlow: 0 }), // pressure step
         measure({ targetPressure: 0, targetFlow: 0 }), // really holds 0
       ]),
-    ) as number[][];
-    expect(Number.isNaN(data[6]![0]!)).toBe(true);
+    );
+    expect(data[6]![0]).toBeNull();
     expect(data[7]![0]).toBe(8);
     expect(data[6]![1]).toBe(6);
-    expect(Number.isNaN(data[7]![1]!)).toBe(true);
+    expect(data[7]![1]).toBeNull();
     expect(data[6]![2]).toBe(0);
     expect(data[7]![2]).toBe(0);
   });
@@ -198,6 +201,20 @@ describe('shotEndSec', () => {
       measure({ timestamp: iso(20), profileFrame: 2 }),
     ]);
     expect(shotEndSec(r)).toBeNull();
+  });
+});
+
+describe('shotSamples', () => {
+  const iso = (sec: number) => new Date(2026, 5, 14, 9, 0, sec).toISOString();
+  const sample = (sec: number, frame: number, substate: string) =>
+    measure({ timestamp: iso(sec), profileFrame: frame, state: { state: 'espresso', substate } as GatewayShotMeasurement['machine']['state'] });
+
+  it('has no step while preparing, and the preparing phase as its own span', () => {
+    const s = shotSamples(
+      rec([sample(0, 0, 'preparingForShot'), sample(3, 0, 'preparingForShot'), sample(6, 0, 'preinfusion'), sample(9, 1, 'pouring')]),
+    );
+    expect(stepSpans(s).map((sp) => [sp.frame, sp.t0])).toEqual([[0, 6], [1, 9]]);
+    expect(prepSpan(s)).toMatchObject({ t0: 0, t1: 6 });
   });
 });
 

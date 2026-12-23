@@ -136,6 +136,8 @@ export interface LiveShotBuffers {
    *  vertical marker at every step transition. Stored as Int32 because the
    *  values are small integers and we never interpolate them. */
   readonly profileFrame: Int32Array;
+  /** Machine substate per frame (e.g. 'preparingForShot' while warming up). */
+  readonly substates: readonly MachineSubstate[];
 }
 
 /**
@@ -190,6 +192,9 @@ export function createLiveShotAccumulator(): LiveShotAccumulator {
     targetFlow,
     targetMixTemperature,
     profileFrame,
+    get substates() {
+      return substates;
+    },
   };
 
   const [status, setStatus] = createSignal<LiveShotStatus>('idle');

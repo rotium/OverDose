@@ -27,7 +27,9 @@ import {
   inferStepEnd,
   layerSteps,
   layoutStepLayer,
+  PREP_FRAME,
   paintStepLayer,
+  prepSpan,
   stepSpans,
   type EndKind,
   type LayerStep,
@@ -119,13 +121,17 @@ export const shotSamples = (rec: GatewayShotRecord): ShotSamples => {
   const ms = rec.measurements ?? [];
   const t0 = ms.length ? Date.parse(ms[0]!.machine.timestamp) / 1000 : 0;
   const ts = ms.map((m) => Date.parse(m.machine.timestamp) / 1000 - t0);
+  const preparing = (i: number) => ms[i]!.machine.state?.substate === 'preparingForShot';
   return {
     n: ms.length,
     t: (i) => ts[i]!,
-    frame: (i) => ms[i]!.machine.profileFrame ?? undefined,
+    // While preparing the machine still reports the last shot's step: no step
+    // of this shot is running yet.
+    frame: (i) => (preparing(i) ? undefined : (ms[i]!.machine.profileFrame ?? undefined)),
     pressure: (i) => ms[i]!.machine.pressure,
     flow: (i) => ms[i]!.machine.flow,
     weight: (i) => ms[i]!.scale?.weight ?? NaN,
+    preparing,
   };
 };
 
@@ -158,6 +164,11 @@ const shotSteps = (rec: GatewayShotRecord): ShotSteps => {
   // The last step ran until the shot stopped; it only gets a reason when one
   // of its own rules fits.
   const ends = spans.map((sp) => inferStepEnd(steps[sp.frame]?.rule ?? null, samples, sp));
+  const prep = prepSpan(samples);
+  if (prep) {
+    spans.unshift(prep);
+    ends.unshift(null);
+  }
   return { samples, spans, steps, ends, endSec, shotTarget: shotTargetText(rec) };
 };
 
@@ -205,10 +216,11 @@ export const seriesShow = (
   8: v.mixTemp && v.targets,
 });
 
-// Missing setpoints (older records) → NaN so uPlot draws a gap, not a
-// misleading flat line at 0.
-const target = (n: number | undefined, f: (x: number) => number): number =>
-  n == null ? NaN : f(n);
+// Missing or uncontrolled setpoints → null so uPlot draws a gap, not a
+// misleading flat line at 0. It must be null: uPlot gaps only on null and
+// joins across NaN with a straight line.
+const target = (n: number | undefined, f: (x: number) => number): number | null =>
+  n == null ? null : f(n);
 
 /**
  * Walk a record's measurements once into uPlot-shaped AlignedData: 9 arrays —
@@ -228,9 +240,9 @@ export const buildShotChartData = (
   const weight: number[] = [];
   const mix: number[] = [];
   const weightFlow: number[] = [];
-  const tPressure: number[] = [];
-  const tFlow: number[] = [];
-  const tMix: number[] = [];
+  const tPressure: (number | null)[] = [];
+  const tFlow: (number | null)[] = [];
+  const tMix: (number | null)[] = [];
   for (const m of rec.measurements) {
     ts.push(Date.parse(m.machine.timestamp) / 1000 - t0);
     pressure.push(TRACE_TRANSFORM.pressure(m.machine.pressure));
@@ -455,7 +467,9 @@ export const ShotMiniChart: Component<{
     }
     // Active-step highlight: redraw the labels only when the step actually
     // changes (a handful of times per scrub), not on every cursor move.
-    const frame = p.shot()?.measurements?.[idx]?.machine.profileFrame ?? null;
+    const machine = p.shot()?.measurements?.[idx]?.machine;
+    // While preparing the machine still reports the last shot's step.
+    const frame = machine?.state?.substate === 'preparingForShot' ? PREP_FRAME : (machine?.profileFrame ?? null);
     if (frame !== activeStepFrame) {
       activeStepFrame = frame;
       u.redraw();

@@ -68,6 +68,9 @@ export interface ShotSamples {
   flow(i: number): number;
   /** Scale weight in g; NaN without a scale. */
   weight(i: number): number;
+  /** The machine was still preparing (`preparingForShot`); absent when the
+   *  samples don't say. */
+  preparing?(i: number): boolean;
 }
 
 /** One step as it ran: machine step `frame` over [t0, t1] seconds, samples
@@ -116,6 +119,26 @@ export const stepSpans = (s: ShotSamples, endSec?: number | null): StepSpan[] =>
   if (cur && endSec != null && endSec > cur.t0) cur.t1 = Math.min(cur.t1, endSec);
   return out;
 };
+
+/** Step index of the preparing phase's span: not a profile step. */
+export const PREP_FRAME = -1;
+const PREP_STEP: LayerStep = { name: 'Preparing', rule: null };
+
+/**
+ * The machine's preparing phase (heating and steadying the water before the
+ * profile's first step) as a span of its own, from the first sample to the
+ * first one past it — or the last sample, while it's still going. Null when
+ * the samples don't start with it.
+ */
+export const prepSpan = (s: ShotSamples): StepSpan | null => {
+  if (!s.preparing || s.n < 1 || !s.preparing(0)) return null;
+  let i = 1;
+  while (i < s.n && s.preparing(i)) i++;
+  return { frame: PREP_FRAME, t0: s.t(0), t1: s.t(Math.min(i, s.n - 1)), i0: 0, i1: i };
+};
+
+/** How long the preparing phase took, for the step row. */
+const prepText = (sp: StepSpan): string => `${(sp.t1 - sp.t0).toFixed(1)} s`;
 
 export type EndKind = 'exit' | 'weight' | 'volume' | 'time';
 
@@ -249,6 +272,9 @@ export interface LayerInput {
   now?: number;
   /** Live with rules: the running step is drawn on to here (≤ its max time). */
   aheadEnd?: number;
+  /** Live: the machine's target now for the running step's pump. The line
+   *  ahead of now carries it on; without it, the profile's value. */
+  runTarget?: number;
   /** Review: where brewing stopped — an unlabelled end divider. */
   endSec?: number | null;
   X: (t: number) => number;
@@ -276,20 +302,27 @@ export const layoutStepLayer = (inp: LayerInput): StepLayer => {
   const stepRowY = plot.bottom + TICK_ROW + 14;
   const shotRowY = plot.bottom + TICK_ROW + STEP_ROW + 16;
   const last = spans.length - 1;
-  const stepOf = (sp: StepSpan): LayerStep => inp.steps[sp.frame] ?? { name: '', rule: null };
+  const stepOf = (sp: StepSpan): LayerStep =>
+    sp.frame === PREP_FRAME ? PREP_STEP : (inp.steps[sp.frame] ?? { name: '', rule: null });
   const x0Of = (sp: StepSpan) => Math.max(plot.left, X(sp.t0));
   const x1Of = (sp: StepSpan, k: number) =>
     Math.min(plot.right, X(k === last && inp.running ? (inp.aheadEnd ?? inp.now ?? sp.t1) : sp.t1));
   const text = (t: Omit<Extract<LayerItem, { kind: 'text' }>, 'kind'>) => over.push({ kind: 'text', ...t });
 
-  // Band tint per step: green for pressure steps, blue for flow; the active
-  // one stronger.
+  // Band tint per step: green for pressure steps, blue for flow, grey for the
+  // preparing phase; the active one stronger.
   spans.forEach((sp, k) => {
+    const active = k === inp.active;
     const pump = stepOf(sp).rule?.pump;
-    if (!pump) return;
+    const tint = pump
+      ? { fill: CHART_COLOR[pump], alpha: active ? 0.3 : 0.13 }
+      : sp.frame === PREP_FRAME
+        ? { fill: GREY, alpha: active ? 0.22 : 0.1 }
+        : null;
+    if (!tint) return;
     const x0 = x0Of(sp);
     const x1 = x1Of(sp, k);
-    under.push({ kind: 'rect', x: x0 + 1, y: bandTop, w: Math.max(0, x1 - x0 - 2), h: bandBottom - bandTop, fill: CHART_COLOR[pump], alpha: k === inp.active ? 0.3 : 0.13, radius: 4 });
+    under.push({ kind: 'rect', x: x0 + 1, y: bandTop, w: Math.max(0, x1 - x0 - 2), h: bandBottom - bandTop, ...tint, radius: 4 });
   });
 
   // Rules: exit zones (the region that ends the step, in the watched value's
@@ -334,7 +367,9 @@ export const layoutStepLayer = (inp: LayerInput): StepLayer => {
     // Ahead of now: the running step's target, faint.
     const run = inp.running && last >= 0 ? stepOf(spans[last]!).rule : null;
     if (run?.pump && inp.now != null && inp.aheadEnd != null && inp.aheadEnd > inp.now) {
-      const v = run.pump === 'pressure' ? run.pressure : run.flow;
+      // The machine's own target, so the line continues the dashed target:
+      // ramps and adaptive profiles leave it far from the profile's value.
+      const v = inp.runTarget ?? (run.pump === 'pressure' ? run.pressure : run.flow);
       if (v !== undefined) {
         under.push({ kind: 'line', x1: X(inp.now), x2: Math.min(plot.right, X(inp.aheadEnd)), y1: Y(v), y2: Y(v), stroke: CHART_COLOR[run.pump], width: 2.6, alpha: 0.35 });
       }
@@ -386,6 +421,7 @@ export const layoutStepLayer = (inp: LayerInput): StepLayer => {
   const placed: { row: number; x: number; w: number; label: string; fill: string; weight: number }[] = [];
   const rowsEnd = [-1e9, -1e9];
   const nameFill = (sp: StepSpan) => {
+    if (sp.frame === PREP_FRAME) return MUTED;
     const pump = stepOf(sp).rule?.pump;
     return pump ? NAME_COLOR[pump] : TEXT;
   };
@@ -408,6 +444,7 @@ export const layoutStepLayer = (inp: LayerInput): StepLayer => {
       const label = full.slice(0, n) + '…';
       if (inp.measure(label, NAME_SIZE, 600) <= room) return place(row, label, 8);
     }
+    if (sp.frame === PREP_FRAME) return; // not a profile step: no number
     const num = String(sp.frame + 1);
     const nw = inp.measure(num, NAME_SIZE, 600);
     const end = Math.min(x1Of(sp, k), plot.right);
@@ -448,25 +485,28 @@ export const layoutStepLayer = (inp: LayerInput): StepLayer => {
       if (inp.running && k === last) return;
       const kind = inp.ends[k];
       const st = stepOf(sp).rule;
-      if (!kind || !st) return;
-      const txt = endedText(st, kind);
+      const prep = sp.frame === PREP_FRAME;
+      if (!prep && (!kind || !st)) return;
+      const txt = prep ? prepText(sp) : endedText(st!, kind!);
       const w = inp.measure(txt, 12.5, 600);
       const x = Math.max(plot.left + 2, x1Of(sp, k) - 5 - w);
-      if (x - right < 6 || x + w > runL - 6) return;
-      text({ x, y: stepRowY, text: txt, size: 12.5, weight: 600, fill: endedColor(st, kind), role: 'ended' });
+      if ((prep && w + 5 > x1Of(sp, k) - x0Of(sp)) || x - right < 6 || x + w > runL - 6) return;
+      text({ x, y: stepRowY, text: txt, size: 12.5, weight: 600, fill: prep ? MUTED : endedColor(st!, kind!), role: 'ended' });
       right = x + w;
     });
   } else {
     let right = -1e9;
     spans.forEach((sp, k) => {
       const st = stepOf(sp).rule;
-      if (!st) return;
-      const early = canEndEarly(st);
-      const txt = `${early ? '≤' : ''}${fmtNum(st.seconds)} s`;
+      const prep = sp.frame === PREP_FRAME;
+      if (prep && inp.running && k === last) return;
+      if (!prep && !st) return;
+      const early = !prep && canEndEarly(st!);
+      const txt = prep ? prepText(sp) : `${early ? '≤' : ''}${fmtNum(st!.seconds)} s`;
       const w = inp.measure(txt, 12.5, 400);
       const mid = (x0Of(sp) + x1Of(sp, k)) / 2;
       const x = Math.max(plot.left + 2, Math.min(mid - w / 2, plot.right - w));
-      if (x - right < 6) return;
+      if (x - right < 6 || (prep && w > x1Of(sp, k) - x0Of(sp))) return;
       text({ x, y: stepRowY, text: txt, size: 12.5, weight: 400, fill: early ? TEXT : MUTED, role: 'time' });
       right = x + w;
     });

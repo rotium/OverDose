@@ -26,6 +26,7 @@ import {
   layerSteps,
   layoutStepLayer,
   paintStepLayer,
+  prepSpan,
   stepSpans,
   type EndKind,
   type LayerStep,
@@ -98,12 +99,13 @@ const sliceArray = (src: Float64Array, n: number, f: (x: number) => number): num
   return out;
 };
 
-// A pressure/flow target, gapped (NaN) where the step doesn't control it.
-const sliceTarget = (src: Float64Array, other: Float64Array, n: number, f: (x: number) => number): number[] => {
-  const out = new Array<number>(n);
+// A pressure/flow target, gapped where the step doesn't control it. The gap
+// must be null: uPlot gaps only on null and joins across NaN with a line.
+const sliceTarget = (src: Float64Array, other: Float64Array, n: number, f: (x: number) => number): (number | null)[] => {
+  const out = new Array<number | null>(n);
   for (let i = 0; i < n; i++) {
     const v = controlledTarget(src[i]!, other[i]!);
-    out[i] = v == null ? NaN : f(v);
+    out[i] = v == null ? null : f(v);
   }
   return out;
 };
@@ -140,6 +142,31 @@ export const resolveSeriesVisibility = (
   8: v.mixTemp && v.targets,
 });
 
+/** The live buffers as the step layer reads them. While warming up, a real
+ *  DE1 still reports the step the previous shot ended on, so those samples
+ *  have no step: none is running yet. Exported for testing. */
+export const liveStepSamples = (buffers: LiveShotBuffers): ShotSamples => ({
+  get n() {
+    return buffers.cursor;
+  },
+  t: (i) => buffers.tMs[i]! / 1000,
+  frame: (i) => (buffers.substates[i] === 'preparingForShot' ? undefined : buffers.profileFrame[i]),
+  pressure: (i) => buffers.pressure[i]!,
+  flow: (i) => buffers.flow[i]!,
+  weight: (i) => buffers.weight[i]!,
+  preparing: (i) => buffers.substates[i] === 'preparingForShot',
+});
+
+/** The machine's latest target for a pump; undefined when it doesn't control
+ *  it (the DE1 sends 0) or there are no samples. Exported for testing. */
+export const liveRunTarget = (buffers: LiveShotBuffers, pump: 'pressure' | 'flow' | null | undefined): number | undefined => {
+  const n = buffers.cursor;
+  if (n < 1 || !pump) return undefined;
+  const tp = buffers.targetPressure[n - 1]!;
+  const tf = buffers.targetFlow[n - 1]!;
+  return pump === 'pressure' ? controlledTarget(tp, tf) : controlledTarget(tf, tp);
+};
+
 /**
  * The step layer for the live buffers: works out the steps so far and what
  * ended each finished one (cached — a finished step's end never changes), and
@@ -151,16 +178,7 @@ const createLiveStepLayer = (
   getRules: () => boolean,
   getShotTarget: () => string,
 ) => {
-  const samples: ShotSamples = {
-    get n() {
-      return buffers.cursor;
-    },
-    t: (i) => buffers.tMs[i]! / 1000,
-    frame: (i) => buffers.profileFrame[i],
-    pressure: (i) => buffers.pressure[i]!,
-    flow: (i) => buffers.flow[i]!,
-    weight: (i) => buffers.weight[i]!,
-  };
+  const samples = liveStepSamples(buffers);
   let stepsFor: ProfileSnapshot | null | undefined;
   let steps: LayerStep[] = [];
   const ends = new Map<string, EndKind | null>();
@@ -176,14 +194,19 @@ const createLiveStepLayer = (
       steps = layerSteps(profile?.steps);
     }
     const spans = stepSpans(samples);
-    if (!spans.length) return null;
-    const last = spans.length - 1;
     const endKinds = spans.map((sp, k) => {
-      if (k === last) return null;
+      if (k === spans.length - 1) return null;
       const key = `${sp.frame}@${sp.i0}`;
       if (!ends.has(key)) ends.set(key, inferStepEnd(steps[sp.frame]?.rule ?? null, samples, sp));
       return ends.get(key);
     });
+    const prep = prepSpan(samples);
+    if (prep) {
+      spans.unshift(prep);
+      endKinds.unshift(null);
+    }
+    if (!spans.length) return null;
+    const last = spans.length - 1;
     const rules = getRules();
     const now = samples.t(n - 1);
     const run = steps[spans[last]!.frame]?.rule;
@@ -198,6 +221,7 @@ const createLiveStepLayer = (
       rules,
       now,
       aheadEnd: rules && run ? Math.min(spans[last]!.t0 + run.seconds, now + AHEAD_SEC) : undefined,
+      runTarget: liveRunTarget(buffers, run?.pump),
       X: (t) => u.valToPos(t, X_SCALE, true) / dpr,
       Y: (v) => u.valToPos(v, Y_SCALE, true) / dpr,
       plot: {

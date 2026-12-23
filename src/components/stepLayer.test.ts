@@ -5,6 +5,8 @@ import {
   inferStepEnd,
   layerSteps,
   layoutStepLayer,
+  PREP_FRAME,
+  prepSpan,
   rulesText,
   stepSpans,
   type LayerInput,
@@ -62,6 +64,23 @@ describe('stepSpans', () => {
 
   it('is empty when no step was recorded', () => {
     expect(stepSpans(samples({ frame: [undefined, undefined] }))).toEqual([]);
+  });
+});
+
+describe('prepSpan', () => {
+  const prep = (flags: boolean[]): ShotSamples => ({ ...samples({ frame: flags.map(() => 0) }), preparing: (i) => flags[i]! });
+
+  it('spans the preparing samples, up to the first sample past them', () => {
+    expect(prepSpan(prep([true, true, true, false, false]))).toEqual({ frame: PREP_FRAME, t0: 0, t1: 0.3, i0: 0, i1: 3 });
+  });
+
+  it('runs to the last sample while still preparing', () => {
+    expect(prepSpan(prep([true, true]))).toMatchObject({ t0: 0, t1: 0.1 });
+  });
+
+  it('is null when the shot does not start preparing, or the samples do not say', () => {
+    expect(prepSpan(prep([false, true]))).toBeNull();
+    expect(prepSpan(samples({ frame: [0, 0] }))).toBeNull();
   });
 });
 
@@ -195,6 +214,12 @@ describe('layoutStepLayer', () => {
     expect(ahead).toMatchObject({ x1: 190, x2: 290 });
   });
 
+  it('carries the machine\'s target ahead of now, not the profile\'s', () => {
+    const { under } = layoutStepLayer(base({ runTarget: 6 }));
+    const ahead = under.find((i) => i.kind === 'line' && i.alpha === 0.35);
+    expect(ahead).toMatchObject({ y1: 290 - 6 * 20, y2: 290 - 6 * 20 }); // Pour's profile value is 9
+  });
+
   it('the running text ends at now when there is no room after it', () => {
     const { over } = layoutStepLayer(base({ now: 59.5, aheadEnd: 60 }));
     const run = texts(over, 'running')[0]!;
@@ -242,5 +267,59 @@ describe('layoutStepLayer', () => {
       }),
     );
     expect(texts(over, 'ended')).toHaveLength(1);
+  });
+
+  describe('the preparing phase', () => {
+    const prepFirst = (o: Partial<LayerInput> = {}) =>
+      base({
+        spans: [
+          { frame: PREP_FRAME, t0: 0, t1: 6.5, i0: 0, i1: 65 },
+          { frame: 0, t0: 6.5, t1: 12, i0: 65, i1: 120 },
+          { frame: 1, t0: 12, t1: 20, i0: 120, i1: 200 },
+        ],
+        ends: [null, 'exit', null],
+        active: 2,
+        now: 20,
+        aheadEnd: 30,
+        ...o,
+      });
+    const prepBand = (items: LayerItem[]) => items.find((i) => i.kind === 'rect' && i.radius && i.x === 40 + 1);
+
+    it('gets a grey band, its name in grey and how long it took', () => {
+      const { over, under } = layoutStepLayer(prepFirst());
+      expect(prepBand(under)).toMatchObject({ fill: '#9a9a9a', alpha: 0.1 });
+      expect(texts(over, 'name').find((t) => t.text === 'Preparing')).toMatchObject({ fill: '#999', weight: 600 });
+      const took = texts(over, 'ended').find((t) => t.text === '6.5 s')!;
+      expect(took.x + '6.5 s'.length * 7).toBe(40 + 65 - 5); // ends at its end
+    });
+
+    it('while it is happening: bold white, stronger band, nothing in the step row', () => {
+      const { over, under } = layoutStepLayer(
+        base({ spans: [{ frame: PREP_FRAME, t0: 0, t1: 3, i0: 0, i1: 30 }], ends: [null], active: 0, now: 3, aheadEnd: undefined }),
+      );
+      expect(prepBand(under)).toMatchObject({ alpha: 0.22 });
+      expect(texts(over, 'name')).toMatchObject([{ text: 'Preparing', fill: '#fff', weight: 700 }]);
+      expect(texts(over, 'ended')).toEqual([]);
+      expect(texts(over, 'running')).toEqual([]);
+    });
+
+    it('simple: how long it took, where the steps show their max time', () => {
+      const { over } = layoutStepLayer(prepFirst({ rules: false, aheadEnd: undefined }));
+      expect(texts(over, 'time').map((t) => t.text)).toEqual(['6.5 s', '≤12 s', '30 s']);
+    });
+
+    it('too narrow: no step number in place of its name, no time that does not fit', () => {
+      const { over } = layoutStepLayer(
+        prepFirst({
+          spans: [
+            { frame: PREP_FRAME, t0: 0, t1: 1, i0: 0, i1: 10 },
+            { frame: 0, t0: 1, t1: 12, i0: 10, i1: 120 },
+            { frame: 1, t0: 12, t1: 20, i0: 120, i1: 200 },
+          ],
+        }),
+      );
+      expect(texts(over, 'name').map((t) => t.text)).not.toContain('0');
+      expect(texts(over, 'ended').map((t) => t.text)).not.toContain('1.0 s');
+    });
   });
 });
