@@ -580,13 +580,12 @@ export const ShotMiniChart: Component<{
 
     const axisStroke = '#9aa0aa';
     const gridStroke = 'rgba(255, 255, 255, 0.07)';
-    const axis = (label?: string): uPlot.Axis => ({
+    const axis = (): uPlot.Axis => ({
       show: true,
       stroke: axisStroke,
       grid: { stroke: gridStroke, width: 1 },
       ticks: { stroke: gridStroke, width: 1 },
       font: '11px system-ui, sans-serif',
-      ...(label ? { label, labelFont: '11px system-ui, sans-serif' } : {}),
       size: 34,
     });
     const layerOn = (): boolean => fullLayer() && showSteps() && !!steps?.spans.length;
@@ -601,7 +600,8 @@ export const ShotMiniChart: Component<{
       const geom = (scale: string, spec: LaneGeom['spec']): LaneGeom => ({ left, right, spec, Y: (v) => u.valToPos(v, scale, true) / dpr });
       return { pressure: geom('y', l.pressure), flow: geom('yf', l.flow), ...(l.temp ? { temp: geom('yt', l.temp) } : {}) };
     };
-    const xAxis = axis('seconds');
+    // No axis title: the step times and the crosshair already say "s".
+    const xAxis = axis();
     const layerHooks = (): uPlot.Hooks.Arrays => {
       if (!p.stepBoundaries) return {};
       if (!fullLayer()) {
@@ -687,7 +687,7 @@ export const ShotMiniChart: Component<{
                   ...xAxis,
                   // No vertical grid with the step layer: its dividers mark time.
                   grid: { show: false },
-                  // Tick numbers, then the step row and "shot stops at".
+                  // Tick numbers, then the step row.
                   size: () => (layerOn() ? LAYER_AXIS_SIZE : 34),
                 }
               : xAxis,
