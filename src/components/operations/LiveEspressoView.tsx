@@ -10,6 +10,8 @@ import type { MachineSubstate } from '../../snapshot';
 import { TRACE_COLOR } from '../chartTraces';
 import { ClockIcon, ScaleIcon, WaterDropIcon } from '../icons';
 import { LiveShotChart } from '../LiveShotChart';
+import { rulesText } from '../stepLayer';
+import { fmtNum, parseRuleStep } from '../../profile/rulesChart';
 
 /**
  * Drawer body for an espresso brew. Composes:
@@ -183,6 +185,22 @@ export const LiveEspressoView: Component<LiveEspressoViewProps> = (p) => {
     if (idx === undefined) return null;
     return profile()?.steps?.[idx]?.name ?? null;
   };
+  /** The running step's rules, short (">3 bar · 100 mL · 12 s"), after its name. */
+  const currentStepRules = (): string | null => {
+    const idx = r()?.profileFrame;
+    if (idx === undefined) return null;
+    const st = parseRuleStep(profile()?.steps?.[idx]);
+    return st ? rulesText(st) : null;
+  };
+  /** What the shot stops at, as the STOP button counts it: the yield with a
+   *  scale, else the profile's volume; '' when neither is set. */
+  const shotTarget = (): string => {
+    const yieldG = p.acc.targetYieldG();
+    if (p.scaleConnected() && yieldG > 0) return `${fmtNum(yieldG)} g`;
+    const vol = Number(profile()?.target_volume ?? 0);
+    if (!p.scaleConnected() && vol > 0) return `${fmtNum(vol)} mL`;
+    return '';
+  };
   const elapsedSec = (): number | undefined => r()?.elapsedSec;
   const substateText = (): string => substateLabel(r()?.substate);
 
@@ -228,6 +246,11 @@ export const LiveEspressoView: Component<LiveEspressoViewProps> = (p) => {
                 aria-label={`Current profile step ${currentStepName()}`}
               >
                 step: {capFirst(currentStepName()!)}
+                <Show when={currentStepRules()}>
+                  <span class="live-view__step-rules" data-testid="live-view-step-rules">
+                    {currentStepRules()}
+                  </span>
+                </Show>
               </span>
             </Show>
           </div>
@@ -328,6 +351,9 @@ export const LiveEspressoView: Component<LiveEspressoViewProps> = (p) => {
           profile={p.acc.currentProfile}
           visibility={visibility}
           smoothing={prefs.chartSmoothing()}
+          rules={prefs.shotChartRules}
+          onRulesChange={prefs.setShotChartRules}
+          shotTarget={shotTarget}
         />
       </div>
 

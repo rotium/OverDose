@@ -1,22 +1,41 @@
 import uPlot from 'uplot';
 import 'uplot/dist/uPlot.min.css';
 import {
+  Show,
   createEffect,
+  createSignal,
   onCleanup,
   onMount,
   type Accessor,
   type Component,
 } from 'solid-js';
-import type { GatewayShotRecord, ProfileSnapshot } from '../api';
-import { DEFAULT_TRACE_VISIBILITY, type TraceKey, type TraceVisibility } from '../prefs';
-import { TRACE_COLOR, TRACE_TRANSFORM } from './chartTraces';
+import type { GatewayShotRecord } from '../api';
 import {
-  STEP_OVERSHOOT,
-  stepLabelFontPx,
-  setStepLabelFont,
-  drawStepLine,
-  drawStepChip,
-} from './chartSteps';
+  DEFAULT_SHOT_CHART_RULES,
+  DEFAULT_TRACE_VISIBILITY,
+  type TraceKey,
+  type TraceVisibility,
+} from '../prefs';
+import { useUserPrefsOptional } from '../UserPrefsContext';
+import { fmtNum } from '../profile/rulesChart';
+import { TRACE_COLOR, TRACE_TRANSFORM } from './chartTraces';
+import { STEP_OVERSHOOT, drawStepLine } from './chartSteps';
+import {
+  LAYER_AXIS_SIZE,
+  LAYER_PAD_TOP,
+  canvasMeasure,
+  inferStepEnd,
+  layerSteps,
+  layoutStepLayer,
+  paintStepLayer,
+  stepSpans,
+  type EndKind,
+  type LayerStep,
+  type ShotSamples,
+  type StepLayer,
+  type StepSpan,
+} from './stepLayer';
+import { RulesToggle } from './RulesToggle';
 
 export interface StepBoundary {
   /** Seconds from shot start where the profile step changed. */
@@ -86,56 +105,61 @@ export const shotEndSec = (rec: GatewayShotRecord): number | null => {
   return null;
 };
 
-/**
- * Draw the dashed vertical step-boundary lines (+ step-name chips) in a uPlot
- * `draw` hook — the frozen-shot counterpart to LiveShotChart.drawStepBoundaries.
- * Chip/line rendering is shared via `chartSteps.ts` so both views match.
- */
-const drawShotStepBoundaries = (
-  u: uPlot,
-  boundaries: StepBoundary[],
-  profile: ProfileSnapshot | null,
-  withLabels: boolean,
-  /** Cursor mode only: the step frame under the crosshair, drawn as the active
-   *  "selected pill". Undefined → no active step (every chip a ghost chip). */
-  activeFrame?: number,
-  /** Shot-seconds where brewing stopped — drawn as an unlabelled end divider
-   *  separating the last step from the settling tail. Undefined → none. */
-  endSec?: number,
-): void => {
-  if (!boundaries.length && endSec == null) return;
-  const ctx = u.ctx;
+/** A recorded shot's samples for the step layer. */
+export const shotSamples = (rec: GatewayShotRecord): ShotSamples => {
+  const ms = rec.measurements ?? [];
+  const t0 = ms.length ? Date.parse(ms[0]!.machine.timestamp) / 1000 : 0;
+  const ts = ms.map((m) => Date.parse(m.machine.timestamp) / 1000 - t0);
+  return {
+    n: ms.length,
+    t: (i) => ts[i]!,
+    frame: (i) => ms[i]!.machine.profileFrame ?? undefined,
+    pressure: (i) => ms[i]!.machine.pressure,
+    flow: (i) => ms[i]!.machine.flow,
+    weight: (i) => ms[i]!.scale?.weight ?? NaN,
+  };
+};
+
+/** What the recorded shot was set to stop at: its yield when it was weighed,
+ *  else the profile's volume; '' for neither. */
+export const shotTargetText = (rec: GatewayShotRecord): string => {
+  const yieldG = rec.workflow?.context?.targetYield ?? 0;
+  const weighed = (rec.measurements ?? []).some((m) => Number.isFinite(m.scale?.weight ?? NaN));
+  if (weighed && yieldG > 0) return `${fmtNum(yieldG)} g`;
+  const vol = Number(rec.workflow?.profile?.target_volume ?? 0);
+  if (!weighed && vol > 0) return `${fmtNum(vol)} mL`;
+  return '';
+};
+
+/** The step layer worked out once per shot (layout is per draw). */
+interface ShotSteps {
+  samples: ShotSamples;
+  spans: StepSpan[];
+  steps: LayerStep[];
+  ends: (EndKind | null)[];
+  endSec: number | null;
+  shotTarget: string;
+}
+
+const shotSteps = (rec: GatewayShotRecord): ShotSteps => {
+  const samples = shotSamples(rec);
+  const endSec = shotEndSec(rec);
+  const spans = stepSpans(samples, endSec);
+  const steps = layerSteps(rec.workflow?.profile?.steps);
+  // The last step ran until the shot stopped; it only gets a reason when one
+  // of its own rules fits.
+  const ends = spans.map((sp) => inferStepEnd(steps[sp.frame]?.rule ?? null, samples, sp));
+  return { samples, spans, steps, ends, endSec, shotTarget: shotTargetText(rec) };
+};
+
+/** The compact Home preview: bare dashed lines at each step change. */
+const drawShotStepLines = (u: uPlot, boundaries: StepBoundary[], endSec: number | null): void => {
   const top = u.bbox.top - STEP_OVERSHOOT;
   const bottom = u.bbox.top + u.bbox.height + STEP_OVERSHOOT;
-  const plotRight = u.bbox.left + u.bbox.width;
-  const dpr = window.devicePixelRatio || 1;
-  const fontPx = stepLabelFontPx(dpr);
-
-  ctx.save();
-  setStepLabelFont(ctx, fontPx);
-  for (const b of boundaries) {
-    const xPos = Math.round(u.valToPos(b.xSec, 'x', true)) + 0.5;
-    drawStepLine(ctx, xPos, top, bottom);
-    const stepName = withLabels ? profile?.steps?.[b.frame]?.name : undefined;
-    if (stepName) {
-      drawStepChip(
-        ctx,
-        xPos,
-        top,
-        plotRight,
-        stepName,
-        fontPx,
-        dpr,
-        activeFrame !== undefined && b.frame === activeFrame,
-      );
-    }
-  }
-  // End-of-shot divider: a bare line (no chip) marking where brewing stopped.
-  if (endSec != null) {
-    const xPos = Math.round(u.valToPos(endSec, 'x', true)) + 0.5;
-    drawStepLine(ctx, xPos, top, bottom);
-  }
-  ctx.restore();
+  u.ctx.save();
+  for (const b of boundaries) drawStepLine(u.ctx, Math.round(u.valToPos(b.xSec, 'x', true)) + 0.5, top, bottom);
+  if (endSec != null) drawStepLine(u.ctx, Math.round(u.valToPos(endSec, 'x', true)) + 0.5, top, bottom);
+  u.ctx.restore();
 };
 
 /**
@@ -226,8 +250,9 @@ export const ShotMiniChart: Component<{
   /** Per-trace show/hide. Driven by the consumer's legend. When omitted,
    *  all traces show. */
   visibility?: Accessor<TraceVisibility>;
-  /** Draw the profile's vertical step-boundary lines (+ labels), like the
-   *  live chart. Off by default (the compact Home preview skips them). */
+  /** Draw the profile's steps. With `showAxes`, the full step layer (names
+   *  band, what ended each step, the corner rules switch), like the live
+   *  chart; without (the compact Home preview), bare lines at each change. */
   stepBoundaries?: boolean;
   /** Enable the interactive crosshair (full-mode review overlay only). Off by
    *  default, so the inline detail and Home preview stay static. */
@@ -242,11 +267,16 @@ export const ShotMiniChart: Component<{
 }> = (p) => {
   let container!: HTMLDivElement;
   let chart: uPlot | undefined;
-  // Current shot's step boundaries + profile, read by the uPlot draw hook.
+  const prefs = useUserPrefsOptional();
+  const rules = (): boolean => prefs?.shotChartRules() ?? DEFAULT_SHOT_CHART_RULES;
+  // The full step layer: on the larger (axed) charts only.
+  const fullLayer = (): boolean => !!p.stepBoundaries && !!p.showAxes;
+  // Current shot's steps, read by the uPlot hooks.
   let stepBounds: StepBoundary[] = [];
-  let stepProfile: ProfileSnapshot | null = null;
-  let stepEndSec: number | null = null;
-  let showSteps = true; // gated by the `steps` visibility flag
+  let steps: ShotSteps | null = null;
+  let layer: StepLayer | null = null;
+  const [showSteps, setShowSteps] = createSignal(true); // the `steps` visibility flag
+  const [hasSteps, setHasSteps] = createSignal(false); // the shot recorded its steps
 
   // ─── Right-edge value flags (C3) ──────────────────────────────────────
   // Each solid series maps to its colour, unit and the INVERSE of its plot
@@ -523,10 +553,51 @@ export const ShotMiniChart: Component<{
       ...(label ? { label, labelFont: '11px system-ui, sans-serif' } : {}),
       size: 34,
     });
+    const layerOn = (): boolean => fullLayer() && showSteps() && !!steps?.spans.length;
+    const xAxis = axis('seconds');
+    const layerHooks = (): uPlot.Hooks.Arrays => {
+      if (!p.stepBoundaries) return {};
+      if (!fullLayer()) {
+        return {
+          draw: [(u: uPlot) => { if (showSteps()) drawShotStepLines(u, stepBounds, steps?.endSec ?? null); }],
+        };
+      }
+      return {
+        drawAxes: [
+          (u: uPlot) => {
+            layer = null;
+            const s = steps;
+            if (!s || !layerOn()) return;
+            const dpr = window.devicePixelRatio || 1;
+            const bb = u.bbox;
+            const active = activeStepFrame == null ? -1 : s.spans.findIndex((sp) => sp.frame === activeStepFrame);
+            layer = layoutStepLayer({
+              spans: s.spans,
+              steps: s.steps,
+              ends: s.ends,
+              running: false,
+              active,
+              rules: rules(),
+              endSec: s.endSec,
+              X: (t) => u.valToPos(t, 'x', true) / dpr,
+              Y: (v) => u.valToPos(v, 'y', true) / dpr,
+              plot: { left: bb.left / dpr, top: bb.top / dpr, right: (bb.left + bb.width) / dpr, bottom: (bb.top + bb.height) / dpr },
+              shotTarget: s.shotTarget,
+              measure: canvasMeasure(u.ctx),
+            });
+            paintStepLayer(u.ctx, layer.under, dpr);
+          },
+        ],
+        draw: [(u: uPlot) => { if (layer) paintStepLayer(u.ctx, layer.over, window.devicePixelRatio || 1); }],
+      };
+    };
     const opts: uPlot.Options = {
       width: container.clientWidth || 280,
       height: chartHeight(),
       legend: { show: false },
+      ...(fullLayer()
+        ? { padding: [() => (layerOn() ? LAYER_PAD_TOP : 12), null, null, null] as uPlot.Padding }
+        : {}),
       // Crosshair only in full-mode (opt-in); never a drag-zoom. Static
       // otherwise, exactly as the inline/preview charts have always been.
       cursor: p.cursor
@@ -540,7 +611,18 @@ export const ShotMiniChart: Component<{
         y: { range: [0, 12] },
       },
       axes: p.showAxes
-        ? [axis('seconds'), axis()]
+        ? [
+            fullLayer()
+              ? {
+                  ...xAxis,
+                  // No vertical grid with the step layer: its dividers mark time.
+                  grid: { show: false },
+                  // Tick numbers, then the step row and "shot stops at".
+                  size: () => (layerOn() ? LAYER_AXIS_SIZE : 34),
+                }
+              : xAxis,
+            { ...axis(), ...(fullLayer() ? { splits: () => [0, 3, 6, 9, 12] } : {}) },
+          ]
         : [{ show: false }, { show: false }],
       series: [
         {},
@@ -555,26 +637,7 @@ export const ShotMiniChart: Component<{
         { stroke: TRACE_COLOR.mixTemperature, width: 1, dash: [5, 4], points: { show: false } },
       ],
       hooks: {
-        ...(p.stepBoundaries
-          ? {
-              draw: [
-                (u: uPlot) => {
-                  if (showSteps) {
-                    // Labels only on the larger (axed) charts; the compact
-                    // Home preview shows just the lines.
-                    drawShotStepBoundaries(
-                      u,
-                      stepBounds,
-                      stepProfile,
-                      p.showAxes ?? false,
-                      activeStepFrame ?? undefined,
-                      stepEndSec ?? undefined,
-                    );
-                  }
-                },
-              ],
-            }
-          : {}),
+        ...layerHooks(),
         ...(setCursorHooks.length ? { setCursor: setCursorHooks } : {}),
       },
     };
@@ -634,10 +697,26 @@ export const ShotMiniChart: Component<{
     if (!rec || !chart) return;
     if (p.stepBoundaries) {
       stepBounds = shotStepBoundaries(rec);
-      stepProfile = rec.workflow?.profile ?? null;
-      stepEndSec = shotEndSec(rec);
+      steps = shotSteps(rec);
+      setHasSteps(steps.spans.length > 0);
     }
+    // The layer's padding and axis height depend on the shot (no steps → none):
+    // re-fit before the data lands.
+    if (fullLayer()) chart.setSize({ width: chart.width, height: chart.height });
     chart.setData(buildShotChartData(rec));
+  });
+
+  // The steps toggle and rules/simple re-fit the chart (padding + axis height).
+  let firstLayerRun = true;
+  createEffect(() => {
+    showSteps();
+    rules();
+    if (firstLayerRun) { firstLayerRun = false; return; }
+    if (!chart || !fullLayer()) return;
+    chart.setSize({ width: chart.width, height: chart.height });
+    // Not redraw(): right after setData uPlot hasn't settled the time range
+    // yet, and redraw() would reset it to empty. setData re-derives it.
+    chart.setData(chart.data);
   });
 
   // Apply per-trace visibility (legend show/hide) — same setSeries
@@ -646,7 +725,7 @@ export const ShotMiniChart: Component<{
   createEffect(() => {
     const v = p.visibility?.();
     if (!chart || !v) return;
-    showSteps = v.steps ?? true;
+    setShowSteps(v.steps ?? true);
     const show = seriesShow(v);
     for (const idx of Object.keys(show)) {
       chart.setSeries(Number(idx), { show: show[Number(idx)] });
@@ -656,12 +735,29 @@ export const ShotMiniChart: Component<{
     if (p.cursorFlags) updateFlags(lastFlagIdx);
   });
 
-  return (
+  const chartEl = (
     <div
       ref={container}
       class="mini-chart"
       classList={{ 'mini-chart--fill': p.fill }}
       data-testid="shot-mini-chart"
     />
+  );
+  // With the full step layer, a positioned box for the corner rules switch.
+  if (!fullLayer()) return chartEl;
+  return (
+    <div
+      class="shot-chart-wrap"
+      classList={{ 'shot-chart-wrap--fill': p.fill, 'shot-chart-wrap--layer': showSteps() && hasSteps() }}
+    >
+      {chartEl}
+      <Show when={prefs && showSteps() && hasSteps()}>
+        <RulesToggle
+          rules={rules()}
+          onChange={(v) => prefs?.setShotChartRules(v)}
+          testId="shot-mini-chart-rules-toggle"
+        />
+      </Show>
+    </div>
   );
 };

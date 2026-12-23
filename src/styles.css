@@ -795,6 +795,15 @@ html {
   min-height: 240px;
 }
 
+/* Positioned box for the chart plus its corner rules switch. */
+.shot-chart-wrap {
+  position: relative;
+  display: flex;
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+}
+
 /* ─── Home host (inert wrapper during a brew) ─────────────────────── */
 
 /* The host doesn't constrain layout — it exists solely to receive the
@@ -896,6 +905,12 @@ html {
   font-size: 1rem;
   color: var(--muted);
   font-variant-numeric: tabular-nums;
+}
+
+/* The running step's rules after its name: quieter than the name. */
+.live-view__step-rules {
+  margin-left: 0.4em;
+  font-size: 0.8em;
 }
 
 /* Subtitle row: operation name on the left, brew-status stepper on the
@@ -5787,6 +5802,10 @@ html {
   top: 1.05rem;
   right: 1.6rem;
 }
+/* With the step names band above the plot, sit just under the band instead. */
+.shot-review__chart:has(.shot-chart-wrap--layer) .shot-review__expand {
+  top: 46px;
+}
 /* On the Last Shot card the button sits on the card's elevated surface
    (--bg-elev) rather than the page background the review charts use, so match
    that tone — same translucency so the curve still shows through. */
@@ -6343,4 +6362,9 @@ input[inputmode='none']:focus {
 .gw-offline__retry {
   margin-top: 0.2rem;
   padding-inline: 1.6rem;
+}
+
+/* Review chart with its step layer: the wrapper takes the chart's place. */
+.shot-chart-wrap--fill {
+  flex: 1 1 auto;
 }

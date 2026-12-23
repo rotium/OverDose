@@ -12,7 +12,6 @@ import {
 } from 'solid-js';
 import {
   CHART_COLOR,
-  CORNER_PX,
   buildRulesChart,
   simpleOptions,
   type ChartItem,
@@ -20,6 +19,7 @@ import {
   type ShotTargets,
 } from '../../../../profile/rulesChart';
 import type { ProfileChartOptions } from '../../../../prefs';
+import { RulesToggle } from '../../../RulesToggle';
 
 /**
  * The profile picker's full-size chart: each step's target, plus every rule
@@ -196,22 +196,11 @@ export const ProfileRulesChart: Component<ProfileRulesChartProps> = (p) => {
       </svg>
       <Show when={p.onRulesChange}>
         {(onChange) => (
-          <button
-            type="button"
-            class="profile-rules-chart__corner"
-            style={{ width: `${CORNER_PX}px`, height: `${CORNER_PX}px` }}
-            aria-label="Show rules"
-            aria-pressed={p.rules !== false}
-            title={p.rules === false ? 'Show rules' : 'Hide rules'}
-            data-testid={`${testId()}-rules-toggle`}
-            onClick={() => onChange()(p.rules === false)}
-          >
-            {/* Layers: the rules are a layer over the chart. */}
-            <svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round" aria-hidden="true">
-              <path d="M8 2 14.5 5.5 8 9 1.5 5.5Z" />
-              <path d="M1.5 8.5 8 12 14.5 8.5" />
-            </svg>
-          </button>
+          <RulesToggle
+            rules={p.rules !== false}
+            onChange={(v) => onChange()(v)}
+            testId={`${testId()}-rules-toggle`}
+          />
         )}
       </Show>
     </div>

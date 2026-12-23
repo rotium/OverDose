@@ -159,6 +159,12 @@ export const DEFAULT_PROFILE_STEP_LIST: ProfileStepList = 'rules';
  *  the icon in the chart's corner. Default on. */
 export const DEFAULT_PROFILE_CHART_RULES = true;
 
+/** Whether the shot chart (live during a brew, and shot review) shows the
+ *  step rules — exit zones, limits, the running step's rules and what ended
+ *  each step — or the simple view. Flipped from the icon in the chart's
+ *  corner; separate from the profile picker's switch. Default on. */
+export const DEFAULT_SHOT_CHART_RULES = true;
+
 /**
  * Order of the recipe tiles on the Home picker:
  *  - `custom` — the user's manual arrangement (the recipe array position,

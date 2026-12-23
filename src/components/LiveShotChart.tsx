@@ -1,6 +1,7 @@
 import uPlot from 'uplot';
 import 'uplot/dist/uPlot.min.css';
 import {
+  Show,
   createEffect,
   onCleanup,
   onMount,
@@ -17,12 +18,21 @@ import {
 } from '../prefs';
 import { TRACE_COLOR, TRACE_TRANSFORM } from './chartTraces';
 import {
-  STEP_OVERSHOOT,
-  stepLabelFontPx,
-  setStepLabelFont,
-  drawStepLine,
-  drawStepChip,
-} from './chartSteps';
+  AHEAD_SEC,
+  LAYER_AXIS_SIZE,
+  LAYER_PAD_TOP,
+  canvasMeasure,
+  inferStepEnd,
+  layerSteps,
+  layoutStepLayer,
+  paintStepLayer,
+  stepSpans,
+  type EndKind,
+  type LayerStep,
+  type ShotSamples,
+  type StepLayer,
+} from './stepLayer';
+import { RulesToggle } from './RulesToggle';
 
 /**
  * Streaming uPlot chart for the live brew drawer. Hot path bypasses Solid
@@ -61,6 +71,12 @@ export interface LiveShotChartProps {
    * `DEFAULT_TRACE_VISIBILITY` (all visible).
    */
   visibility?: Accessor<TraceVisibility>;
+  /** Step layer: the rules (default) or the simple view. */
+  rules?: Accessor<boolean>;
+  /** When set, a corner icon flips `rules`. */
+  onRulesChange?: (rules: boolean) => void;
+  /** The shot's stop target for "shot stops at …" ("36 g"); '' for none. */
+  shotTarget?: Accessor<string>;
 }
 
 const X_SCALE = 'x';
@@ -115,64 +131,75 @@ export const resolveSeriesVisibility = (
 });
 
 /**
- * Walks the profileFrame buffer and draws a vertical line + step-name
- * label at every step transition. Lines are bright enough to read against
- * the dark background; labels paint just to the right of each line, near
- * the top of the plot area. If no profile is provided, the lines still
- * draw — they're just unlabelled.
- *
- * Runs in the uPlot `draw` hook (which fires after axes/grid but before
- * the series strokes paint). Order matters: we want the labels readable
- * over the traces, so we paint with extra brightness and let the traces
- * sit on top of the *line* but not the *label* (achieved by drawing the
- * label background opaque).
+ * The step layer for the live buffers: works out the steps so far and what
+ * ended each finished one (cached — a finished step's end never changes), and
+ * lays them out for this draw. Null when the layer is off or there's no data.
  */
-export const drawStepBoundaries = (
-  u: uPlot,
+const createLiveStepLayer = (
   buffers: LiveShotBuffers,
-  profile: ProfileSnapshot | null,
-): void => {
-  const n = buffers.cursor;
-  if (n < 2) return;
-  const pf = buffers.profileFrame;
-  const tMs = buffers.tMs;
-  const ctx = u.ctx;
-  // Extend the boundary line well past the plot area on both ends so it
-  // visually reads as an intentional divider/border rather than a data
-  // trace barely poking through the bounds. The bottom extension reaches
-  // into the x-axis tick area — that anchors the boundary to the time
-  // axis, which reinforces "this is a divider, not a series".
-  const top = u.bbox.top - STEP_OVERSHOOT;
-  const bottom = u.bbox.top + u.bbox.height + STEP_OVERSHOOT;
-  const plotRight = u.bbox.left + u.bbox.width;
-  const dpr = window.devicePixelRatio || 1;
-  const fontPx = stepLabelFontPx(dpr);
-  // The step currently brewing is the active one (filled "selected pill"). Use
-  // the highest frame reached, not the latest sample's — so an end-of-shot
-  // reset toward idle (real hardware) can't steal the highlight onto step 0.
-  let activeFrame = pf[0]!;
-  for (let i = 1; i < n; i++) if (pf[i]! > activeFrame) activeFrame = pf[i]!;
-
-  ctx.save();
-  setStepLabelFont(ctx, fontPx);
-
-  for (let i = 1; i < n; i++) {
-    // Forward-only: only a step *advance* is a boundary; a backward jump is the
-    // end-of-shot reset toward idle, not a real step.
-    if (pf[i]! <= pf[i - 1]!) continue;
-
-    const xVal = tMs[i]! / 1000;
-    const xPos = Math.round(u.valToPos(xVal, X_SCALE, true)) + 0.5;
-
-    drawStepLine(ctx, xPos, top, bottom);
-
-    const stepName = profile?.steps?.[pf[i]!]?.name;
-    if (stepName) {
-      drawStepChip(ctx, xPos, top, plotRight, stepName, fontPx, dpr, pf[i] === activeFrame);
+  getProfile: () => ProfileSnapshot | null,
+  getRules: () => boolean,
+  getShotTarget: () => string,
+) => {
+  const samples: ShotSamples = {
+    get n() {
+      return buffers.cursor;
+    },
+    t: (i) => buffers.tMs[i]! / 1000,
+    frame: (i) => buffers.profileFrame[i],
+    pressure: (i) => buffers.pressure[i]!,
+    flow: (i) => buffers.flow[i]!,
+    weight: (i) => buffers.weight[i]!,
+  };
+  let stepsFor: ProfileSnapshot | null | undefined;
+  let steps: LayerStep[] = [];
+  const ends = new Map<string, EndKind | null>();
+  let lastN = 0;
+  return (u: uPlot): StepLayer | null => {
+    const n = buffers.cursor;
+    if (n < lastN) ends.clear(); // a new shot
+    lastN = n;
+    if (n < 1) return null;
+    const profile = getProfile();
+    if (profile !== stepsFor) {
+      stepsFor = profile;
+      steps = layerSteps(profile?.steps);
     }
-  }
-
-  ctx.restore();
+    const spans = stepSpans(samples);
+    if (!spans.length) return null;
+    const last = spans.length - 1;
+    const endKinds = spans.map((sp, k) => {
+      if (k === last) return null;
+      const key = `${sp.frame}@${sp.i0}`;
+      if (!ends.has(key)) ends.set(key, inferStepEnd(steps[sp.frame]?.rule ?? null, samples, sp));
+      return ends.get(key);
+    });
+    const rules = getRules();
+    const now = samples.t(n - 1);
+    const run = steps[spans[last]!.frame]?.rule;
+    const dpr = window.devicePixelRatio || 1;
+    const bb = u.bbox;
+    return layoutStepLayer({
+      spans,
+      steps,
+      ends: endKinds,
+      running: true,
+      active: last,
+      rules,
+      now,
+      aheadEnd: rules && run ? Math.min(spans[last]!.t0 + run.seconds, now + AHEAD_SEC) : undefined,
+      X: (t) => u.valToPos(t, X_SCALE, true) / dpr,
+      Y: (v) => u.valToPos(v, Y_SCALE, true) / dpr,
+      plot: {
+        left: bb.left / dpr,
+        top: bb.top / dpr,
+        right: (bb.left + bb.width) / dpr,
+        bottom: (bb.top + bb.height) / dpr,
+      },
+      shotTarget: getShotTarget(),
+      measure: canvasMeasure(u.ctx),
+    });
+  };
 };
 
 const buildOptions = (
@@ -182,7 +209,12 @@ const buildOptions = (
   getProfile: () => ProfileSnapshot | null,
   smoothing: ChartSmoothing,
   getSteps: () => boolean,
+  getRules: () => boolean,
+  getShotTarget: () => string,
 ): uPlot.Options => {
+  const stepLayer = createLiveStepLayer(buffers, getProfile, getRules, getShotTarget);
+  // Laid out once per draw (in drawAxes, under the traces), painted over them in `draw`.
+  let layer: StepLayer | null = null;
   // For 'spline' we replace the path builder on each solid series. uPlot
   // ships a built-in cubic-spline path that draws a smooth curve through
   // every sample. Targets stay linear regardless — they're piecewise-
@@ -218,16 +250,29 @@ const buildOptions = (
     // it stair-steps any slope subtler than ~1px per data point. Brew data
     // is mostly slopes; we trade flat-line crispness for diagonal smoothness.
     pxAlign: 0,
+    // Room above the plot for the step names band, when the step layer shows.
+    padding: [() => (getSteps() ? LAYER_PAD_TOP : 12), null, null, null],
     scales: {
-      [X_SCALE]: { time: false },
+      // From 0; with the rules on, AHEAD_SEC of room past now, so the axis
+      // grows smoothly instead of re-stretching when a step starts.
+      [X_SCALE]: {
+        time: false,
+        range: (_u, _min, max) => [
+          0,
+          Math.max(1, (max ?? 0) + (getSteps() && getRules() ? AHEAD_SEC : 0)),
+        ],
+      },
       [Y_SCALE]: { range: [0, 12] },
     },
     axes: [
       {
         scale: X_SCALE,
         stroke: '#888',
-        grid: { stroke: '#2a2a2a', width: 1 },
+        // No vertical grid: the step dividers mark time, as in the picker.
+        grid: { show: false },
         ticks: { stroke: '#444', size: 4 },
+        // Tick numbers, then the step row and "shot stops at" under them.
+        size: () => (getSteps() ? LAYER_AXIS_SIZE : 50),
       },
       {
         scale: Y_SCALE,
@@ -235,6 +280,7 @@ const buildOptions = (
         grid: { stroke: '#2a2a2a', width: 1 },
         ticks: { stroke: '#444', size: 4 },
         size: 36,
+        splits: () => [0, 3, 6, 9, 12],
       },
     ],
     hooks: {
@@ -246,9 +292,15 @@ const buildOptions = (
             },
           ]
         : undefined,
+      drawAxes: [
+        (u) => {
+          layer = getSteps() ? stepLayer(u) : null;
+          if (layer) paintStepLayer(u.ctx, layer.under, window.devicePixelRatio || 1);
+        },
+      ],
       draw: [
         (u) => {
-          if (getSteps()) drawStepBoundaries(u, buffers, getProfile());
+          if (layer) paintStepLayer(u.ctx, layer.over, window.devicePixelRatio || 1);
         },
       ],
     },
@@ -305,6 +357,8 @@ export const LiveShotChart: Component<LiveShotChartProps> = (p) => {
         () => p.profile?.() ?? null,
         p.smoothing ?? DEFAULT_CHART_SMOOTHING,
         () => p.visibility?.()?.steps ?? true,
+        () => p.rules?.() ?? true,
+        () => p.shotTarget?.() ?? '',
       ),
       empty,
       container,
@@ -333,6 +387,20 @@ export const LiveShotChart: Component<LiveShotChartProps> = (p) => {
       c.setSeries(6, { show: shown[6] });
       c.setSeries(7, { show: shown[7] });
       c.setSeries(8, { show: shown[8] });
+    });
+
+    // The step layer on/off and rules/simple change the plot's padding, the
+    // axis height and the time range: re-fit the chart (same size re-runs the
+    // layout) and recompute the scales. Skipped on the first run.
+    let first = true;
+    createEffect(() => {
+      p.visibility?.()?.steps;
+      p.rules?.();
+      if (first) { first = false; return; }
+      const c = chart;
+      if (!c) return;
+      c.setSize({ width: c.width, height: c.height });
+      c.setData(c.data);
     });
 
     const ro = new ResizeObserver(([entry]) => {
@@ -369,5 +437,16 @@ export const LiveShotChart: Component<LiveShotChartProps> = (p) => {
     ]);
   });
 
-  return <div ref={container} class="live-shot-chart" data-testid="live-shot-chart" />;
+  return (
+    <div class="shot-chart-wrap">
+      <div ref={container} class="live-shot-chart" data-testid="live-shot-chart" />
+      <Show when={p.onRulesChange && (p.visibility?.()?.steps ?? true)}>
+        <RulesToggle
+          rules={p.rules?.() ?? true}
+          onChange={(v) => p.onRulesChange?.(v)}
+          testId="live-shot-chart-rules-toggle"
+        />
+      </Show>
+    </div>
+  );
 };

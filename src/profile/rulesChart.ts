@@ -65,36 +65,43 @@ const positive = (v: unknown): number => {
   return n !== undefined && n > 0 ? n : 0;
 };
 
+/** One raw profile step as a RuleStep; null when it isn't an object or has no
+ *  positive `seconds`. */
+export const parseRuleStep = (raw: unknown): RuleStep | null => {
+  if (!raw || typeof raw !== 'object') return null;
+  const o = raw as Record<string, unknown>;
+  const seconds = positive(o.seconds);
+  if (seconds === 0) return null;
+  const pump = o.pump === 'pressure' || o.pump === 'flow' ? o.pump : null;
+  const ex = o.exit && typeof o.exit === 'object' ? (o.exit as Record<string, unknown>) : null;
+  const exValue = ex ? positive(ex.value) : 0;
+  const exit =
+    ex && exValue > 0 && (ex.type === 'pressure' || ex.type === 'flow')
+      ? { on: ex.type as ValueKind, over: ex.condition !== 'under', value: exValue }
+      : undefined;
+  const lim = o.limiter && typeof o.limiter === 'object' ? (o.limiter as Record<string, unknown>) : null;
+  return {
+    name: typeof o.name === 'string' ? o.name : '',
+    pump,
+    transition: o.transition === 'smooth' ? 'smooth' : 'fast',
+    seconds,
+    pressure: num(o.pressure),
+    flow: num(o.flow),
+    temperature: positive(o.temperature) || undefined,
+    exit,
+    weight: positive(o.weight),
+    volume: positive(o.volume),
+    limit: lim ? positive(lim.value) : 0,
+  };
+};
+
 /** Steps with no positive `seconds` are skipped, as in `curve.ts`. */
 export const parseRuleSteps = (steps: unknown): RuleStep[] => {
   if (!Array.isArray(steps)) return [];
   const out: RuleStep[] = [];
   for (const raw of steps) {
-    if (!raw || typeof raw !== 'object') continue;
-    const o = raw as Record<string, unknown>;
-    const seconds = positive(o.seconds);
-    if (seconds === 0) continue;
-    const pump = o.pump === 'pressure' || o.pump === 'flow' ? o.pump : null;
-    const ex = o.exit && typeof o.exit === 'object' ? (o.exit as Record<string, unknown>) : null;
-    const exValue = ex ? positive(ex.value) : 0;
-    const exit =
-      ex && exValue > 0 && (ex.type === 'pressure' || ex.type === 'flow')
-        ? { on: ex.type as ValueKind, over: ex.condition !== 'under', value: exValue }
-        : undefined;
-    const lim = o.limiter && typeof o.limiter === 'object' ? (o.limiter as Record<string, unknown>) : null;
-    out.push({
-      name: typeof o.name === 'string' ? o.name : '',
-      pump,
-      transition: o.transition === 'smooth' ? 'smooth' : 'fast',
-      seconds,
-      pressure: num(o.pressure),
-      flow: num(o.flow),
-      temperature: positive(o.temperature) || undefined,
-      exit,
-      weight: positive(o.weight),
-      volume: positive(o.volume),
-      limit: lim ? positive(lim.value) : 0,
-    });
+    const s = parseRuleStep(raw);
+    if (s) out.push(s);
   }
   return out;
 };
@@ -154,7 +161,7 @@ export const CHART_COLOR = {
   temperature: TRACE_COLOR.mixTemperature,
 } as const;
 /** Lighter tints for small step-name text on the dark header tint. */
-const NAME_COLOR: Record<ValueKind, string> = { pressure: '#7ee2a2', flow: '#9cc2ff' };
+export const NAME_COLOR: Record<ValueKind, string> = { pressure: '#7ee2a2', flow: '#9cc2ff' };
 const MUTED = '#999';
 const TEXT = '#ddd';
 const GRID = '#2a2a2a';

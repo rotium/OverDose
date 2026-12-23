@@ -476,6 +476,40 @@ describe('LiveEspressoView', () => {
       });
     });
 
+    it('follows the step name with its rules, short', () => {
+      inRoot(() => {
+        const acc = createLiveShotAccumulator();
+        acc.start({
+          profile: {
+            title: 'Rules',
+            steps: [
+              {
+                name: 'fill',
+                pump: 'flow',
+                flow: 8,
+                seconds: 12,
+                volume: 100,
+                exit: { type: 'pressure', condition: 'over', value: 3 },
+              } as { name: string },
+            ],
+          },
+        });
+        acc.append(frame({ profileFrame: 0, substate: 'pouring' }));
+        render(() => <LiveEspressoView acc={acc} onStop={() => {}} scaleConnected={() => true} />);
+        expect(screen.getByTestId('live-view-step-rules')).toHaveTextContent('>3 bar · 100 mL · 12 s');
+      });
+    });
+
+    it('shows no rules text for a step with no time (nothing to read)', () => {
+      inRoot(() => {
+        const acc = createLiveShotAccumulator();
+        acc.start({ profile: { title: 'Bare', steps: [{ name: 'ramp up' }] } });
+        acc.append(frame({ profileFrame: 0, substate: 'pouring' }));
+        render(() => <LiveEspressoView acc={acc} onStop={() => {}} scaleConnected={() => true} />);
+        expect(screen.queryByTestId('live-view-step-rules')).not.toBeInTheDocument();
+      });
+    });
+
     it('puts the profile and step on the same (title) row; current-state label on the subtitle row', () => {
       // Layout contract: future refactors that re-arrange these should
       // either update this test or stop and ask. The grouping is what

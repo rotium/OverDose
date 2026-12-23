@@ -29,6 +29,7 @@ import {
   DEFAULT_PROFILE_CHART_STEPS_THUMBNAIL,
   DEFAULT_PROFILE_STEP_LIST,
   DEFAULT_PROFILE_CHART_RULES,
+  DEFAULT_SHOT_CHART_RULES,
   PROFILE_STEP_LISTS,
   sanitizeProfileChart,
   type ProfileChartOptions,
@@ -112,6 +113,7 @@ interface PersistedPrefs {
   profileChart?: Partial<ProfileChartOptions>;
   profileStepList?: ProfileStepList;
   profileChartRules?: boolean;
+  shotChartRules?: boolean;
   profileChartStepsThumbnail?: boolean;
   recipeSortMode?: RecipeSortMode;
   showSteamFlowSlider?: boolean;
@@ -161,6 +163,9 @@ export interface UserPrefsContextValue {
   /** Profile picker chart: rules shown (true) or the simple view (false). */
   profileChartRules: Accessor<boolean>;
   setProfileChartRules: (v: boolean) => void;
+  /** Shot chart (live + review): rules shown (true) or the simple view (false). */
+  shotChartRules: Accessor<boolean>;
+  setShotChartRules: (v: boolean) => void;
   /** Whether the compact brew-prep profile thumbnail draws step dividers.
    *  Default off — the thumbnail is glanceable and dividers add noise. */
   profileChartStepsThumbnail: Accessor<boolean>;
@@ -296,6 +301,11 @@ export const UserPrefsProvider: Component<UserPrefsProviderProps> = (p) => {
       ? initial.profileChartRules
       : DEFAULT_PROFILE_CHART_RULES,
   );
+  const [shotChartRules, setShotChartRules] = createSignal<boolean>(
+    typeof initial.shotChartRules === 'boolean'
+      ? initial.shotChartRules
+      : DEFAULT_SHOT_CHART_RULES,
+  );
   const [profileChartStepsThumbnail, setProfileChartStepsThumbnail] =
     createSignal<boolean>(
       initial.profileChartStepsThumbnail ??
@@ -369,6 +379,7 @@ export const UserPrefsProvider: Component<UserPrefsProviderProps> = (p) => {
       profileChart: profileChart(),
       profileStepList: profileStepList(),
       profileChartRules: profileChartRules(),
+      shotChartRules: shotChartRules(),
       profileChartStepsThumbnail: profileChartStepsThumbnail(),
       recipeSortMode: recipeSortMode(),
       showSteamFlowSlider: showSteamFlowSlider(),
@@ -546,6 +557,8 @@ export const UserPrefsProvider: Component<UserPrefsProviderProps> = (p) => {
     setProfileStepList,
     profileChartRules,
     setProfileChartRules,
+    shotChartRules,
+    setShotChartRules,
     profileChartStepsThumbnail,
     setProfileChartStepsThumbnail,
     showSteamFlowSlider,
@@ -585,6 +598,12 @@ export const UserPrefsProvider: Component<UserPrefsProviderProps> = (p) => {
 
   return <Ctx.Provider value={value}>{p.children}</Ctx.Provider>;
 };
+
+/** The prefs, or undefined outside a <UserPrefsProvider> — for components
+ *  that also render without one (e.g. in tests) and fall back to defaults. */
+export function useUserPrefsOptional(): UserPrefsContextValue | undefined {
+  return useContext(Ctx);
+}
 
 export function useUserPrefs(): UserPrefsContextValue {
   const ctx = useContext(Ctx);
