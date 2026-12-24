@@ -10,6 +10,7 @@
  */
 
 import type { LogLevel } from './debugLog';
+import { PROFILE_USE_ENABLED } from './profile/profileUseSwitch';
 
 /**
  * Line smoothing for the live brew chart. Trade-offs:
@@ -169,13 +170,19 @@ export const sanitizeProfileChart = (raw: unknown): ProfileChartOptions => {
   return out;
 };
 
-/** The profile picker list's sorts (labels live with the picker). */
+/** The profile picker list's sorts (labels live with the picker). Last and
+ *  Most brewed only while shot counts are on (PROFILE_USE_ENABLED). */
 export type PickerSort = 'az' | 'za' | 'last' | 'most' | 'author' | 'source' | 'type';
-export const PICKER_SORT_KEYS: readonly PickerSort[] = ['az', 'za', 'last', 'most', 'author', 'source', 'type'];
+export const PICKER_SORT_KEYS: readonly PickerSort[] = (
+  ['az', 'za', 'last', 'most', 'author', 'source', 'type'] as const
+).filter((k) => PROFILE_USE_ENABLED || (k !== 'last' && k !== 'most'));
 
-/** The profile picker's filters, in the order its bar shows them. */
+/** The profile picker's filters, in the order its bar shows them. Brewed only
+ *  while shot counts are on (PROFILE_USE_ENABLED). */
 export type PickerFilterKey = 'type' | 'author' | 'source' | 'brewed' | 'style' | 'scale';
-export const PICKER_FILTER_KEYS: readonly PickerFilterKey[] = ['type', 'author', 'source', 'brewed', 'style', 'scale'];
+export const PICKER_FILTER_KEYS: readonly PickerFilterKey[] = (
+  ['type', 'author', 'source', 'brewed', 'style', 'scale'] as const
+).filter((k) => PROFILE_USE_ENABLED || k !== 'brewed');
 
 /**
  * The profile picker's list:
@@ -196,10 +203,10 @@ export interface ProfilePickerOptions {
 }
 
 export const DEFAULT_PROFILE_PICKER: ProfilePickerOptions = {
-  filters: ['type', 'author', 'brewed'],
+  filters: PROFILE_USE_ENABLED ? ['type', 'author', 'brewed'] : ['type', 'author'],
   thumbnails: true,
   hideUtility: true,
-  sort: 'last',
+  sort: PROFILE_USE_ENABLED ? 'last' : 'az',
   groups: true,
 };
 

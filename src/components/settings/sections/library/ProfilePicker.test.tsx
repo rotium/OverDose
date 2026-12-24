@@ -410,10 +410,10 @@ describe('ProfilePicker', () => {
         b.getAttribute('data-testid')!.replace('profile-filter-', ''),
       );
 
-    it('shows Type, Creator and Brewed by default, or the chosen ones', async () => {
+    it('shows Type and Creator by default, or the chosen ones', async () => {
       const { unmount } = render(() => <ProfilePicker loadProfiles={three} />);
       await waitFor(() => screen.getByTestId('profile-picker-bar'));
-      expect(filterKeys()).toEqual(['type', 'author', 'brewed']);
+      expect(filterKeys()).toEqual(['type', 'author']);
       unmount();
       const again = render(() => <ProfilePicker loadProfiles={three} />, { profilePicker: { filters: ['scale', 'source'] } });
       await waitFor(() => screen.getByTestId('profile-picker-bar'));
@@ -603,28 +603,37 @@ describe('ProfilePicker', () => {
     });
   });
 
-  describe('shot use', () => {
-    it('shows shots and last brewed on the row and in the preview', async () => {
-      const now = Date.UTC(2026, 11, 24, 12);
-      render(() => (
-        <ProfilePicker
-          now={now}
-          selectedId={userProfile.id}
-          loadProfiles={() => Promise.resolve([defaultProfile, userProfile])}
-          loadUse={() =>
-            Promise.resolve({
-              [`${userProfile.id}\n${"Wife's Latte"}`]: { n: 12, last: Date.UTC(2026, 11, 21, 12) },
-            })
-          }
-        />
-      ));
-      await waitFor(() =>
-        expect(screen.getByTestId(`profile-row-${userProfile.id}`)).toHaveTextContent('12 shots · 3 d ago'),
+  // Shot counts are off until the gateway has a usage endpoint
+  // (profileUseSwitch.ts). When they come back, restore the test of the row's
+  // "12 shots · 3 d ago", the pane's "last brewed" line and the Last brewed sort.
+  describe('shot use (off)', () => {
+    it('reads no shot history and shows no counts, Brewed filter or brewed sorts', async () => {
+      const loadUse = vi.fn(() =>
+        Promise.resolve({
+          [`${userProfile.id}\n${"Wife's Latte"}`]: { n: 12, last: Date.UTC(2026, 11, 21, 12) },
+        }),
       );
-      expect(screen.getByTestId('profile-preview-use')).toHaveTextContent('12 shots · last brewed 3 d ago');
-      // Last brewed (the default sort) puts it first.
-      const first = within(screen.getByTestId('profile-picker-list')).getAllByRole('option')[0];
-      expect(first).toHaveAttribute('data-id', userProfile.id);
+      render(
+        () => (
+          <ProfilePicker
+            selectedId={userProfile.id}
+            loadProfiles={() => Promise.resolve([defaultProfile, userProfile])}
+            loadUse={loadUse}
+          />
+        ),
+        { profilePicker: { filters: ['type', 'author', 'brewed'], sort: 'last' } },
+      );
+      await waitFor(() => screen.getByTestId(`profile-row-${userProfile.id}`));
+      expect(loadUse).not.toHaveBeenCalled();
+      expect(screen.getByTestId(`profile-row-${userProfile.id}`)).not.toHaveTextContent('shots');
+      expect(screen.queryByTestId('profile-preview-use')).toBeNull();
+      expect(screen.queryByTestId('profile-filter-brewed')).toBeNull();
+      expect(screen.getByTestId('profile-filter-author')).toBeInTheDocument();
+      // A stored Last brewed sort falls back to A–Z, and the menu doesn't offer it.
+      expect(screen.getByTestId('profile-sort')).toHaveTextContent('A–Z');
+      fireEvent.click(screen.getByTestId('profile-sort'));
+      expect(screen.queryByTestId('profile-sort-last')).toBeNull();
+      expect(screen.queryByTestId('profile-sort-most')).toBeNull();
     });
   });
 });

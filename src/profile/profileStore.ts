@@ -11,6 +11,7 @@ import { createSignal } from 'solid-js';
 import { api, type ProfileRecord } from '../api';
 import { log } from '../debugLog';
 import { loadProfileUse } from './profileUse';
+import { PROFILE_USE_ENABLED } from './profileUseSwitch';
 
 const [list, setList] = createSignal<ProfileRecord[] | null>(null);
 
@@ -46,10 +47,11 @@ export const refreshProfiles = (
   return inFlight;
 };
 
-/** At skin start: the profile list and the shot counts, in the background. */
+/** At skin start: the profile list and (while they're on) the shot counts,
+ *  in the background. */
 export const prefetchProfiles = (): void => {
   refreshProfiles().catch((e) => log.warn('profile', 'profile prefetch failed', e));
-  void loadProfileUse();
+  if (PROFILE_USE_ENABLED) void loadProfileUse();
 };
 
 /** Tests: forget the list. */

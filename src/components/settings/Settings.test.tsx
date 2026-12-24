@@ -188,8 +188,10 @@ describe('Settings', () => {
     it('profile picker: defaults, and each choice is saved', () => {
       const { prefs } = setup();
       fireEvent.click(screen.getByRole('tab', { name: 'App' }));
-      for (const k of ['type', 'author', 'brewed']) expect(screen.getByTestId(`pref-picker-filter-${k}`)).toBeChecked();
+      for (const k of ['type', 'author']) expect(screen.getByTestId(`pref-picker-filter-${k}`)).toBeChecked();
       for (const k of ['source', 'style', 'scale']) expect(screen.getByTestId(`pref-picker-filter-${k}`)).not.toBeChecked();
+      // No Brewed filter while shot counts are off (profileUseSwitch.ts).
+      expect(screen.queryByTestId('pref-picker-filter-brewed')).toBeNull();
       expect(screen.getByTestId('pref-picker-hideUtility-true')).toBeChecked();
       expect(screen.getByTestId('pref-picker-thumbnails-true')).toBeChecked();
       fireEvent.click(screen.getByTestId('pref-picker-filter-scale'));
@@ -197,7 +199,7 @@ describe('Settings', () => {
       fireEvent.click(screen.getByTestId('pref-picker-hideUtility-false'));
       fireEvent.click(screen.getByTestId('pref-picker-thumbnails-false'));
       expect(prefs.profilePicker()).toMatchObject({
-        filters: ['type', 'brewed', 'scale'],
+        filters: ['type', 'scale'],
         hideUtility: false,
         thumbnails: false,
       });

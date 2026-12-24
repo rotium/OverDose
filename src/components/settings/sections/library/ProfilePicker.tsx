@@ -39,6 +39,7 @@ import {
   useByProfile,
   type UseTally,
 } from '../../../../profile/profileUse';
+import { PROFILE_USE_ENABLED } from '../../../../profile/profileUseSwitch';
 import { thumbPaths } from '../../../../profile/thumb';
 import { CHART_COLOR } from '../../../../profile/rulesChart';
 
@@ -210,10 +211,15 @@ export const ProfilePicker: Component<ProfilePickerProps> = (p) => {
   const waiting = () => profiles() === undefined;
 
   // Shot use: the device's last tally at once, then the gateway's (topped up).
-  const [tally, setTally] = createSignal<UseTally>(p.loadUse ? {} : cachedUse());
-  void (p.loadUse ?? (() => loadProfileUse()))()
-    .then(setTally)
-    .catch(() => undefined);
+  // Off for now (no shot-history reads, no counts): see profileUseSwitch.ts.
+  const [tally, setTally] = createSignal<UseTally>(
+    PROFILE_USE_ENABLED && !p.loadUse ? cachedUse() : {},
+  );
+  if (PROFILE_USE_ENABLED) {
+    void (p.loadUse ?? (() => loadProfileUse()))()
+      .then(setTally)
+      .catch(() => undefined);
+  }
 
   const all = createMemo<PickerProfile[]>(() => {
     const list = profiles();
@@ -773,7 +779,13 @@ export const ProfilePicker: Component<ProfilePickerProps> = (p) => {
             <div class="profile-picker__detail">
               <ProfilePreview
                 record={current()?.record ?? null}
-                use={current() ? (current()!.uses ? { n: current()!.uses, last: current()!.last } : null) : undefined}
+                use={
+                  PROFILE_USE_ENABLED && current()
+                    ? current()!.uses
+                      ? { n: current()!.uses, last: current()!.last }
+                      : null
+                    : undefined
+                }
                 now={now}
               />
             </div>

@@ -76,15 +76,18 @@ const STEP_LIST_OPTIONS: { value: ProfileStepList; label: string }[] = [
  * water-level unit (numeric formatting), chart smoothing (line style), and
  * default trace visibility (which series start on). All auto-save.
  */
-/** The profile picker's filter buttons, each on or off (bar order). */
-const PICKER_FILTERS: { key: PickerFilterKey; label: string; hint: string }[] = [
+/** The profile picker's filter buttons, each on or off (bar order); only the
+ *  filters PICKER_FILTER_KEYS allows (no Brewed while shot counts are off). */
+const PICKER_FILTERS: { key: PickerFilterKey; label: string; hint: string }[] = (
+  [
   { key: 'type', label: 'Type', hint: 'espresso, pour-over, cleaning…' },
   { key: 'author', label: 'Creator', hint: 'who made the profile' },
   { key: 'source', label: 'Source', hint: 'yours, bundled, community packs' },
   { key: 'brewed', label: 'Brewed', hint: 'last 30 days, before that, never' },
   { key: 'style', label: 'Style', hint: 'pressure, flow or mixed' },
   { key: 'scale', label: 'Scale', hint: 'needs a scale, works without' },
-];
+  ] as { key: PickerFilterKey; label: string; hint: string }[]
+).filter((f) => PICKER_FILTER_KEYS.includes(f.key));
 
 /** The profile picker's other settings: each a pair of radio choices. */
 const PICKER_FIELDS: {

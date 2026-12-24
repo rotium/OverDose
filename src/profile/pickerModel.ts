@@ -22,7 +22,7 @@ import {
 } from './profileFacts';
 import { parseRuleSteps, type RuleStep } from './rulesChart';
 import type { UseEntry } from './profileUse';
-import type { PickerFilterKey, PickerSort } from '../prefs';
+import { PICKER_SORT_KEYS, type PickerFilterKey, type PickerSort } from '../prefs';
 
 // One collator for every comparison: `localeCompare` with options builds a
 // new one per call, which was a measurable part of opening the picker.
@@ -206,15 +206,19 @@ export const filterButtonText = (
 
 // ── Sorts and groups ──
 
-export const PICKER_SORTS: readonly { key: PickerSort; label: string }[] = [
-  { key: 'az', label: 'A–Z' },
-  { key: 'za', label: 'Z–A' },
-  { key: 'last', label: 'Last brewed' },
-  { key: 'most', label: 'Most brewed' },
-  { key: 'author', label: 'Creator' },
-  { key: 'source', label: 'Source' },
-  { key: 'type', label: 'Type' },
-];
+/** The sort menu: the sorts PICKER_SORT_KEYS allows (no Last/Most brewed
+ *  while shot counts are off). */
+export const PICKER_SORTS: readonly { key: PickerSort; label: string }[] = (
+  [
+    { key: 'az', label: 'A–Z' },
+    { key: 'za', label: 'Z–A' },
+    { key: 'last', label: 'Last brewed' },
+    { key: 'most', label: 'Most brewed' },
+    { key: 'author', label: 'Creator' },
+    { key: 'source', label: 'Source' },
+    { key: 'type', label: 'Type' },
+  ] as const
+).filter((s) => PICKER_SORT_KEYS.includes(s.key));
 
 const byTitle = (a: PickerProfile, b: PickerProfile): number => caseless.compare(a.title, b.title);
 
