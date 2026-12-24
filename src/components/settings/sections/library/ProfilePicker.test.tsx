@@ -424,11 +424,6 @@ describe('ProfilePicker', () => {
       expect(filterKeys()).toEqual([]);
     });
 
-    it('the old Advanced setting shows all six', async () => {
-      render(() => <ProfilePicker loadProfiles={three} />, { profilePicker: { filters: 'advanced' } });
-      await waitFor(() => screen.getByTestId('profile-picker-bar'));
-      expect(filterKeys()).toEqual(['type', 'author', 'source', 'brewed', 'style', 'scale']);
-    });
 
     it('a ticked value narrows the list, names the button, and Clear undoes it', async () => {
       render(() => <ProfilePicker loadProfiles={three} />);

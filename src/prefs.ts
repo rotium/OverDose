@@ -209,10 +209,6 @@ export const sanitizeProfilePicker = (raw: unknown): ProfilePickerOptions => {
   const out: ProfilePickerOptions = { ...DEFAULT_PROFILE_PICKER, filters: [...DEFAULT_PROFILE_PICKER.filters] };
   if (Array.isArray(src.filters)) {
     out.filters = PICKER_FILTER_KEYS.filter((k) => (src.filters as unknown[]).includes(k));
-  } else if (src.filters === 'advanced') {
-    // The old Simple/Advanced setting: Advanced showed them all. Simple was
-    // the untouched default, so it takes the new default.
-    out.filters = [...PICKER_FILTER_KEYS];
   }
   if (PICKER_SORT_KEYS.includes(src.sort as PickerSort)) out.sort = src.sort as PickerSort;
   for (const k of ['thumbnails', 'hideUtility', 'groups'] as const) {
