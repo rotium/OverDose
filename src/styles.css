@@ -3054,6 +3054,14 @@ html {
   min-width: 0;
 }
 
+/* 1 px tall (Chrome reports no size for a zero-area box), pulled back by
+   the margin so it takes no space. */
+.profile-rules-chart__sizer {
+  width: 100%;
+  height: 1px;
+  margin-bottom: -1px;
+}
+
 /* Simple / rules switch in the chart's empty top-left corner. */
 .profile-rules-chart__corner {
   position: absolute;

@@ -56,6 +56,11 @@ const noLayout = (): boolean =>
 
 export const ProfileRulesChart: Component<ProfileRulesChartProps> = (p) => {
   let wrap: HTMLDivElement | undefined;
+  // A 1 px strip across the box (taking no space): its width is the box's, and its
+  // height never changes, so drawing the chart (which makes the box taller)
+  // can't queue a second size report in the same frame (the browser's
+  // "ResizeObserver loop" warning).
+  let sizer: HTMLDivElement | undefined;
   // Unknown until the browser reports the box's size, so the chart is built
   // once, at its real width. The report comes after the browser's own layout
   // and before it paints, so nothing shows in between; asking for the width
@@ -66,12 +71,12 @@ export const ProfileRulesChart: Component<ProfileRulesChartProps> = (p) => {
   const testId = (): string => p.testId ?? 'profile-rules-chart';
 
   onMount(() => {
-    if (!wrap || noLayout()) return;
+    if (!sizer || noLayout()) return;
     const ro = new ResizeObserver(([entry]) => {
       const w = Math.floor(entry?.contentRect.width ?? 0);
       setWidth(w > 0 ? w : (width() ?? FALLBACK_WIDTH));
     });
-    ro.observe(wrap);
+    ro.observe(sizer);
     onCleanup(() => ro.disconnect());
   });
 
@@ -169,6 +174,7 @@ export const ProfileRulesChart: Component<ProfileRulesChartProps> = (p) => {
 
   return (
     <div class="profile-rules-chart" ref={wrap}>
+      <div class="profile-rules-chart__sizer" ref={sizer} aria-hidden="true" />
       <Show when={chart()}>
       <svg
         data-testid={testId()}
