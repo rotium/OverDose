@@ -24,6 +24,11 @@ import { parseRuleSteps, type RuleStep } from './rulesChart';
 import type { UseEntry } from './profileUse';
 import type { PickerSort } from '../prefs';
 
+// One collator for every comparison: `localeCompare` with options builds a
+// new one per call, which was a measurable part of opening the picker.
+const caseless = new Intl.Collator(undefined, { sensitivity: 'base' });
+const plain = new Intl.Collator();
+
 export type { PickerSort };
 
 export interface PickerProfile {
@@ -186,7 +191,7 @@ export const fieldValues = (
   }
   const values = field.order
     ? field.order.filter((v) => total.has(v))
-    : [...total.keys()].sort((a, b) => total.get(b)! - total.get(a)! || a.localeCompare(b));
+    : [...total.keys()].sort((a, b) => total.get(b)! - total.get(a)! || plain.compare(a, b));
   return values.map((value) => ({ value, count: count.get(value) ?? 0 }));
 };
 
@@ -212,8 +217,7 @@ export const PICKER_SORTS: readonly { key: PickerSort; label: string }[] = [
   { key: 'type', label: 'Type' },
 ];
 
-const byTitle = (a: PickerProfile, b: PickerProfile): number =>
-  a.title.localeCompare(b.title, undefined, { sensitivity: 'base' });
+const byTitle = (a: PickerProfile, b: PickerProfile): number => caseless.compare(a.title, b.title);
 
 export const sortProfiles = (list: readonly PickerProfile[], sort: PickerSort): PickerProfile[] => {
   const s = [...list];
@@ -229,7 +233,7 @@ export const sortProfiles = (list: readonly PickerProfile[], sort: PickerSort): 
     case 'author':
       return s.sort(
         (a, b) =>
-          (a.author || '—').localeCompare(b.author || '—', undefined, { sensitivity: 'base' }) ||
+          caseless.compare(a.author || '—', b.author || '—') ||
           byTitle(a, b),
       );
     case 'source':

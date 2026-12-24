@@ -46,37 +46,47 @@ export interface ProfileRulesChartProps {
   testId?: string;
 }
 
-/** Width used before the first measurement (and in tests, which have no layout). */
+/** Width where there's no layout to measure (tests, a hidden container). */
 const FALLBACK_WIDTH = 520;
+
+/** jsdom lays nothing out, so no size would ever arrive there. */
+const noLayout = (): boolean =>
+  typeof ResizeObserver === 'undefined' ||
+  (typeof navigator !== 'undefined' && /jsdom/i.test(navigator.userAgent));
 
 export const ProfileRulesChart: Component<ProfileRulesChartProps> = (p) => {
   let wrap: HTMLDivElement | undefined;
-  const [width, setWidth] = createSignal(FALLBACK_WIDTH);
+  // Unknown until the browser reports the box's size, so the chart is built
+  // once, at its real width. The report comes after the browser's own layout
+  // and before it paints, so nothing shows in between; asking for the width
+  // while mounting would force an extra layout of the whole dialog, and
+  // starting from a guess would build the chart twice.
+  const [width, setWidth] = createSignal<number | null>(noLayout() ? FALLBACK_WIDTH : null);
   const uid = createUniqueId();
   const testId = (): string => p.testId ?? 'profile-rules-chart';
 
   onMount(() => {
-    if (!wrap || typeof ResizeObserver === 'undefined') return;
-    const measure = () => {
-      const w = wrap!.clientWidth;
-      if (w > 0) setWidth(w);
-    };
-    measure();
-    const ro = new ResizeObserver(measure);
+    if (!wrap || noLayout()) return;
+    const ro = new ResizeObserver(([entry]) => {
+      const w = Math.floor(entry?.contentRect.width ?? 0);
+      setWidth(w > 0 ? w : (width() ?? FALLBACK_WIDTH));
+    });
     ro.observe(wrap);
     onCleanup(() => ro.disconnect());
   });
 
-  const chart = createMemo(() =>
-    buildRulesChart(
+  const chart = createMemo(() => {
+    const w = width();
+    if (w === null) return null;
+    return buildRulesChart(
       p.steps,
       {
         ...(p.rules === false ? simpleOptions(p.options) : p.options),
         corner: !!p.onRulesChange,
       },
-      width(),
-    ),
-  );
+      w,
+    );
+  });
 
   const render = (it: ChartItem) => (
     <Switch>
@@ -159,11 +169,12 @@ export const ProfileRulesChart: Component<ProfileRulesChartProps> = (p) => {
 
   return (
     <div class="profile-rules-chart" ref={wrap}>
+      <Show when={chart()}>
       <svg
         data-testid={testId()}
-        width={chart().width}
-        height={chart().height}
-        viewBox={`0 0 ${chart().width} ${chart().height}`}
+        width={chart()!.width}
+        height={chart()!.height}
+        viewBox={`0 0 ${chart()!.width} ${chart()!.height}`}
         role="img"
         aria-label="Profile steps, with the rules that end each step"
       >
@@ -190,8 +201,9 @@ export const ProfileRulesChart: Component<ProfileRulesChartProps> = (p) => {
             )}
           </For>
         </defs>
-        <For each={chart().items}>{render}</For>
+        <For each={chart()!.items}>{render}</For>
       </svg>
+      </Show>
       <Show when={p.onRulesChange}>
         {(onChange) => (
           <RulesToggle
