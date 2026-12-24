@@ -1725,6 +1725,8 @@ html {
   font-variant-numeric: tabular-nums;
 }
 
+.settings-checkbox__hint { color: var(--muted); }
+
 .settings-checkbox-grid {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(8rem, 1fr));

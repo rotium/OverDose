@@ -229,8 +229,7 @@ export const ProfilePicker: Component<ProfilePickerProps> = (p) => {
     return hide ? all().filter((x) => !UTILITY_TYPES.includes(x.type)) : all();
   });
 
-  const advanced = () => opts().filters === 'advanced';
-  const fields = createMemo(() => visibleFields(advanced()));
+  const fields = createMemo(() => visibleFields(opts().filters));
 
   const [q, setQ] = createSignal('');
   // What the last open left, when this picker keeps it (read once, at open).

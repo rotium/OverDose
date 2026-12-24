@@ -106,9 +106,11 @@ describe('filters', () => {
     expect(filterButtonText(type, new Set(['espresso', 'pourover']))).toEqual({ text: 'Type', count: 2 });
   });
 
-  it('Simple shows Type, Source and Scale; Advanced all six', () => {
-    expect(visibleFields(false).map((f) => f.key)).toEqual(['type', 'source', 'scale']);
-    expect(visibleFields(true).map((f) => f.key)).toEqual(['type', 'author', 'source', 'brewed', 'style', 'scale']);
+  it('shows the chosen filters, in the bar order', () => {
+    expect(visibleFields(['type', 'author', 'brewed']).map((f) => f.key)).toEqual(['type', 'author', 'brewed']);
+    // The bar's order, whatever order they were chosen in.
+    expect(visibleFields(['scale', 'type']).map((f) => f.key)).toEqual(['type', 'scale']);
+    expect(visibleFields([])).toEqual([]);
   });
 });
 

@@ -173,10 +173,14 @@ export const sanitizeProfileChart = (raw: unknown): ProfileChartOptions => {
 export type PickerSort = 'az' | 'za' | 'last' | 'most' | 'author' | 'source' | 'type';
 export const PICKER_SORT_KEYS: readonly PickerSort[] = ['az', 'za', 'last', 'most', 'author', 'source', 'type'];
 
+/** The profile picker's filters, in the order its bar shows them. */
+export type PickerFilterKey = 'type' | 'author' | 'source' | 'brewed' | 'style' | 'scale';
+export const PICKER_FILTER_KEYS: readonly PickerFilterKey[] = ['type', 'author', 'source', 'brewed', 'style', 'scale'];
+
 /**
  * The profile picker's list:
- *  - `filters`     — `simple` shows Type, Source and Scale; `advanced` adds
- *                    Creator, Brewed and Style.
+ *  - `filters`     — which filter buttons the bar shows (any, or none); the
+ *                    bar keeps PICKER_FILTER_KEYS order.
  *  - `thumbnails`  — a small curve in each row; off, the list is narrower and
  *                    the profile gets the room.
  *  - `hideUtility` — leave calibration and cleaning profiles out when choosing
@@ -184,7 +188,7 @@ export const PICKER_SORT_KEYS: readonly PickerSort[] = ['az', 'za', 'last', 'mos
  *  - `sort` / `groups` — the last sort picked, and whether it folds into groups.
  */
 export interface ProfilePickerOptions {
-  filters: 'simple' | 'advanced';
+  filters: PickerFilterKey[];
   thumbnails: boolean;
   hideUtility: boolean;
   sort: PickerSort;
@@ -192,7 +196,7 @@ export interface ProfilePickerOptions {
 }
 
 export const DEFAULT_PROFILE_PICKER: ProfilePickerOptions = {
-  filters: 'simple',
+  filters: ['type', 'author', 'brewed'],
   thumbnails: true,
   hideUtility: true,
   sort: 'last',
@@ -202,8 +206,14 @@ export const DEFAULT_PROFILE_PICKER: ProfilePickerOptions = {
 /** Rebuild from a stored blob; anything unknown takes its default. */
 export const sanitizeProfilePicker = (raw: unknown): ProfilePickerOptions => {
   const src = (raw && typeof raw === 'object' ? raw : {}) as Record<string, unknown>;
-  const out: ProfilePickerOptions = { ...DEFAULT_PROFILE_PICKER };
-  if (src.filters === 'simple' || src.filters === 'advanced') out.filters = src.filters;
+  const out: ProfilePickerOptions = { ...DEFAULT_PROFILE_PICKER, filters: [...DEFAULT_PROFILE_PICKER.filters] };
+  if (Array.isArray(src.filters)) {
+    out.filters = PICKER_FILTER_KEYS.filter((k) => (src.filters as unknown[]).includes(k));
+  } else if (src.filters === 'advanced') {
+    // The old Simple/Advanced setting: Advanced showed them all. Simple was
+    // the untouched default, so it takes the new default.
+    out.filters = [...PICKER_FILTER_KEYS];
+  }
   if (PICKER_SORT_KEYS.includes(src.sort as PickerSort)) out.sort = src.sort as PickerSort;
   for (const k of ['thumbnails', 'hideUtility', 'groups'] as const) {
     if (typeof src[k] === 'boolean') out[k] = src[k] as boolean;

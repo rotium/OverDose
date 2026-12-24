@@ -3,12 +3,13 @@ import { useUserPrefs } from '../../../UserPrefsContext';
 import type {
   ChartSmoothing,
   ProfileChartOptions,
-  ProfilePickerOptions,
+  PickerFilterKey,
   ProfileStepList,
   ShotTemperature,
   TraceVisibility,
   WaterUnit,
 } from '../../../prefs';
+import { PICKER_FILTER_KEYS } from '../../../prefs';
 
 const WATER_UNIT_OPTIONS: { value: WaterUnit; label: string }[] = [
   { value: 'mL', label: 'mL' },
@@ -75,22 +76,23 @@ const STEP_LIST_OPTIONS: { value: ProfileStepList; label: string }[] = [
  * water-level unit (numeric formatting), chart smoothing (line style), and
  * default trace visibility (which series start on). All auto-save.
  */
-/** The profile picker's three settings: each a pair of radio choices. */
+/** The profile picker's filter buttons, each on or off (bar order). */
+const PICKER_FILTERS: { key: PickerFilterKey; label: string; hint: string }[] = [
+  { key: 'type', label: 'Type', hint: 'espresso, pour-over, cleaning…' },
+  { key: 'author', label: 'Creator', hint: 'who made the profile' },
+  { key: 'source', label: 'Source', hint: 'yours, bundled, community packs' },
+  { key: 'brewed', label: 'Brewed', hint: 'last 30 days, before that, never' },
+  { key: 'style', label: 'Style', hint: 'pressure, flow or mixed' },
+  { key: 'scale', label: 'Scale', hint: 'needs a scale, works without' },
+];
+
+/** The profile picker's other settings: each a pair of radio choices. */
 const PICKER_FIELDS: {
-  key: 'filters' | 'hideUtility' | 'thumbnails';
+  key: 'hideUtility' | 'thumbnails';
   label: string;
   options: { value: string; label: string }[];
   help: string;
 }[] = [
-  {
-    key: 'filters',
-    label: 'Filters',
-    options: [
-      { value: 'simple', label: 'Simple' },
-      { value: 'advanced', label: 'Advanced' },
-    ],
-    help: 'Simple filters by type, source and whether it needs a scale. Advanced adds creator, when you brewed it and style.',
-  },
   {
     key: 'hideUtility',
     label: 'Calibration and cleaning profiles',
@@ -334,6 +336,32 @@ export const DisplaySection: Component = () => {
 
       <section class="settings-section" aria-labelledby="display-picker-heading">
         <h2 id="display-picker-heading">Profile picker</h2>
+        <div class="settings-field settings-field--stack" role="group" aria-labelledby="display-picker-filters">
+          <span class="settings-field__label" id="display-picker-filters">Filters</span>
+          <For each={PICKER_FILTERS}>
+            {(f) => (
+              <label class="settings-checkbox">
+                <input
+                  type="checkbox"
+                  data-testid={`pref-picker-filter-${f.key}`}
+                  checked={prefs.profilePicker().filters.includes(f.key)}
+                  onChange={(e) => {
+                    const on = e.currentTarget.checked;
+                    const now = prefs.profilePicker().filters;
+                    prefs.setProfilePickerOption(
+                      'filters',
+                      PICKER_FILTER_KEYS.filter((k) => (k === f.key ? on : now.includes(k))),
+                    );
+                  }}
+                />
+                <span>
+                  {f.label} <span class="settings-checkbox__hint">— {f.hint}</span>
+                </span>
+              </label>
+            )}
+          </For>
+          <p class="settings-help">The filter buttons above the profile list. A hidden filter stops filtering.</p>
+        </div>
         <For each={PICKER_FIELDS}>
           {(f) => (
             <div class="settings-field settings-field--stack">
@@ -351,9 +379,7 @@ export const DisplaySection: Component = () => {
                         onChange={() =>
                           prefs.setProfilePickerOption(
                             f.key,
-                            (f.key === 'filters'
-                              ? opt.value
-                              : opt.value === 'true') as ProfilePickerOptions[typeof f.key],
+                            opt.value === 'true',
                           )
                         }
                       />

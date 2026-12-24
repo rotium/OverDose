@@ -405,17 +405,29 @@ describe('ProfilePicker', () => {
         .getAllByRole('option')
         .map((r) => r.getAttribute('data-id'));
 
-    it('shows Type, Source and Scale, and all six when Advanced', async () => {
+    const filterKeys = () =>
+      [...screen.getByTestId('profile-picker-bar').querySelectorAll('[data-testid^="profile-filter-"]')].map((b) =>
+        b.getAttribute('data-testid')!.replace('profile-filter-', ''),
+      );
+
+    it('shows Type, Creator and Brewed by default, or the chosen ones', async () => {
       const { unmount } = render(() => <ProfilePicker loadProfiles={three} />);
       await waitFor(() => screen.getByTestId('profile-picker-bar'));
-      expect(screen.getByTestId('profile-filter-type')).toBeInTheDocument();
-      expect(screen.getByTestId('profile-filter-scale')).toBeInTheDocument();
-      expect(screen.queryByTestId('profile-filter-author')).toBeNull();
+      expect(filterKeys()).toEqual(['type', 'author', 'brewed']);
       unmount();
+      const again = render(() => <ProfilePicker loadProfiles={three} />, { profilePicker: { filters: ['scale', 'source'] } });
+      await waitFor(() => screen.getByTestId('profile-picker-bar'));
+      expect(filterKeys()).toEqual(['source', 'scale']);
+      again.unmount();
+      render(() => <ProfilePicker loadProfiles={three} />, { profilePicker: { filters: [] } });
+      await waitFor(() => screen.getByTestId('profile-picker-bar'));
+      expect(filterKeys()).toEqual([]);
+    });
+
+    it('the old Advanced setting shows all six', async () => {
       render(() => <ProfilePicker loadProfiles={three} />, { profilePicker: { filters: 'advanced' } });
-      await waitFor(() => screen.getByTestId('profile-filter-author'));
-      expect(screen.getByTestId('profile-filter-brewed')).toBeInTheDocument();
-      expect(screen.getByTestId('profile-filter-style')).toBeInTheDocument();
+      await waitFor(() => screen.getByTestId('profile-picker-bar'));
+      expect(filterKeys()).toEqual(['type', 'author', 'source', 'brewed', 'style', 'scale']);
     });
 
     it('a ticked value narrows the list, names the button, and Clear undoes it', async () => {

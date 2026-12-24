@@ -22,7 +22,7 @@ import {
 } from './profileFacts';
 import { parseRuleSteps, type RuleStep } from './rulesChart';
 import type { UseEntry } from './profileUse';
-import type { PickerSort } from '../prefs';
+import type { PickerFilterKey, PickerSort } from '../prefs';
 
 // One collator for every comparison: `localeCompare` with options builds a
 // new one per call, which was a measurable part of opening the picker.
@@ -107,7 +107,7 @@ export const usesText = (n: number): string => (n === 1 ? '1 shot' : `${n} shots
 
 // ── Filters ──
 
-export type FilterKey = 'type' | 'author' | 'source' | 'brewed' | 'style' | 'scale';
+export type FilterKey = PickerFilterKey;
 export type Filters = Partial<Record<FilterKey, ReadonlySet<string>>>;
 
 export interface FilterField {
@@ -143,10 +143,9 @@ export const FILTER_FIELDS: readonly FilterField[] = [
 ];
 
 /** Simple shows these; Advanced shows every field. */
-export const SIMPLE_FIELDS: readonly FilterKey[] = ['type', 'source', 'scale'];
-
-export const visibleFields = (advanced: boolean): FilterField[] =>
-  FILTER_FIELDS.filter((f) => advanced || SIMPLE_FIELDS.includes(f.key));
+/** The fields the bar shows: the chosen ones, in the bar's fixed order. */
+export const visibleFields = (chosen: readonly FilterKey[]): FilterField[] =>
+  FILTER_FIELDS.filter((f) => chosen.includes(f.key));
 
 const matchesSearch = (p: PickerProfile, q: string): boolean => {
   const s = q.trim().toLowerCase();
