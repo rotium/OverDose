@@ -10,13 +10,15 @@ import type { MachineSubstate } from '../../snapshot';
 import { TRACE_COLOR } from '../chartTraces';
 import { ClockIcon, ScaleIcon, WaterDropIcon } from '../icons';
 import { LiveShotChart } from '../LiveShotChart';
+import { rulesText } from '../stepLayer';
+import { fmtNum, parseRuleStep } from '../../profile/rulesChart';
 
 /**
  * Drawer body for an espresso brew. Composes:
  *
  *   - header   : profile name (primary) · operation + current state + step (secondary) · elapsed time
  *   - legend   : colored swatches mapping chart traces to names
- *   - chart    : LiveShotChart streaming pressure/flow/weight/mix-temp + targets
+ *   - chart    : LiveShotChart streaming pressure/flow/weight/temperature + targets
  *   - readouts : raw values in real units (the chart's Y axis is unitless)
  *   - STOP     : red button on the right; invokes the injected onStop
  *
@@ -105,7 +107,22 @@ export interface StopProgress {
   value: number;
   /** Which trigger will actually stop the shot (drives the badge). */
   trigger: StopTrigger;
+  /** Where the shot is and where it stops, in the trigger's unit (g, mL, s);
+   *  both 0 for `none`. */
+  now: number;
+  target: number;
 }
+
+/** The STOP button's second line: "24.1 / 36 g", "40 / 100 mL", "25 / 127 s";
+ *  '' when nothing stops the shot. */
+export const stopProgressText = (s: StopProgress): string => {
+  switch (s.trigger) {
+    case 'weight': return `${s.now.toFixed(1)} / ${fmtNum(s.target)} g`;
+    case 'volume': return `${Math.round(s.now)} / ${fmtNum(s.target)} mL`;
+    case 'time': return `${Math.round(s.now)} / ${Math.round(s.target)} s`;
+    default: return '';
+  }
+};
 
 export const computeStopProgress = (
   weight: number,
@@ -124,24 +141,25 @@ export const computeStopProgress = (
   // Same determinant the gateway uses: a connected scale stops on weight and
   // the volume target is ignored; without a scale it stops on volume.
   if (scaleConnected && targetWeightG > 0) {
-    const p =
-      Number.isFinite(weight) && weight > 0 ? weight / targetWeightG : 0;
-    return { value: Math.min(1, p), trigger: 'weight' };
+    const now = Number.isFinite(weight) && weight > 0 ? weight : 0;
+    return { value: Math.min(1, now / targetWeightG), trigger: 'weight', now, target: targetWeightG };
   }
   if (!scaleConnected && targetVolumeMl > 0) {
-    const p =
-      Number.isFinite(countedVolumeMl) && countedVolumeMl > 0
-        ? countedVolumeMl / targetVolumeMl
-        : 0;
-    return { value: Math.min(1, p), trigger: 'volume' };
+    const now = Number.isFinite(countedVolumeMl) && countedVolumeMl > 0 ? countedVolumeMl : 0;
+    return { value: Math.min(1, now / targetVolumeMl), trigger: 'volume', now, target: targetVolumeMl };
   }
 
   // No weight/volume stop will fire — fall back to the profile-time floor.
-  const timeP =
-    profileTotalSec > 0 && elapsedSec > 0 ? elapsedSec / profileTotalSec : 0;
-  return timeP > 0
-    ? { value: Math.min(1, timeP), trigger: 'time' }
-    : { value: 0, trigger: 'none' };
+  // Committed as soon as the profile has a time, so the button's second line
+  // doesn't appear only once the clock starts.
+  return profileTotalSec > 0
+    ? {
+        value: Math.min(1, Math.max(0, elapsedSec) / profileTotalSec),
+        trigger: 'time',
+        now: Math.max(0, elapsedSec),
+        target: profileTotalSec,
+      }
+    : { value: 0, trigger: 'none', now: 0, target: 0 };
 };
 
 /**
@@ -160,7 +178,7 @@ const LEGEND: Array<{
   { key: 'flow', name: 'flow', color: TRACE_COLOR.flow },
   { key: 'weightFlow', name: 'weight flow', color: TRACE_COLOR.weightFlow },
   { key: 'weight', name: 'weight', color: TRACE_COLOR.weight, suffix: '÷10' },
-  { key: 'mixTemp', name: 'mix temp', color: TRACE_COLOR.mixTemperature, suffix: '÷10' },
+  { key: 'temp', name: 'temp', color: TRACE_COLOR.mixTemperature, suffix: '÷10' },
 ];
 
 export const LiveEspressoView: Component<LiveEspressoViewProps> = (p) => {
@@ -171,6 +189,9 @@ export const LiveEspressoView: Component<LiveEspressoViewProps> = (p) => {
   const [visibility, setVisibility] = createSignal<TraceVisibility>(
     prefs.traceVisibility(),
   );
+  // In its own lane the temperature has its own °C scale: no ÷10.
+  const suffix = (key: TraceKey, s?: string) =>
+    key === 'temp' && prefs.profileChart().lanes === 'separate' ? undefined : s;
   const toggleTrace = (key: TraceKey): void => {
     setVisibility({ ...visibility(), [key]: !visibility()[key] });
   };
@@ -182,6 +203,13 @@ export const LiveEspressoView: Component<LiveEspressoViewProps> = (p) => {
     const idx = r()?.profileFrame;
     if (idx === undefined) return null;
     return profile()?.steps?.[idx]?.name ?? null;
+  };
+  /** The running step's rules, short (">3 bar · 100 mL · 12 s"), after its name. */
+  const currentStepRules = (): string | null => {
+    const idx = r()?.profileFrame;
+    if (idx === undefined) return null;
+    const st = parseRuleStep(profile()?.steps?.[idx]);
+    return st ? rulesText(st) : null;
   };
   const elapsedSec = (): number | undefined => r()?.elapsedSec;
   const substateText = (): string => substateLabel(r()?.substate);
@@ -228,6 +256,11 @@ export const LiveEspressoView: Component<LiveEspressoViewProps> = (p) => {
                 aria-label={`Current profile step ${currentStepName()}`}
               >
                 step: {capFirst(currentStepName()!)}
+                <Show when={currentStepRules()}>
+                  <span class="live-view__step-rules" data-testid="live-view-step-rules">
+                    {currentStepRules()}
+                  </span>
+                </Show>
               </span>
             </Show>
           </div>
@@ -283,8 +316,8 @@ export const LiveEspressoView: Component<LiveEspressoViewProps> = (p) => {
                     aria-hidden="true"
                   />
                   <span class="legend-label">{item.name}</span>
-                  <Show when={item.suffix}>
-                    <span class="legend-suffix">{item.suffix}</span>
+                  <Show when={suffix(item.key, item.suffix)}>
+                    <span class="legend-suffix">{suffix(item.key, item.suffix)}</span>
                   </Show>
                 </button>
               </li>
@@ -328,6 +361,8 @@ export const LiveEspressoView: Component<LiveEspressoViewProps> = (p) => {
           profile={p.acc.currentProfile}
           visibility={visibility}
           smoothing={prefs.chartSmoothing()}
+          rules={prefs.shotChartRules}
+          onRulesChange={prefs.setShotChartRules}
         />
       </div>
 
@@ -412,8 +447,16 @@ export const LiveEspressoView: Component<LiveEspressoViewProps> = (p) => {
             </span>
           </Show>
           <span class="live-view__stop-content">
-            <span class="live-view__stop-glyph">■</span>
-            <span>STOP</span>
+            <span class="live-view__stop-label">
+              <span class="live-view__stop-glyph">■</span>
+              <span>STOP</span>
+            </span>
+            {/* Where the shot is toward its stop: "24.1 / 36 g". */}
+            <Show when={stopProgressText(stopProgress())}>
+              <span class="live-view__stop-progress" data-testid="live-view-stop-progress">
+                {stopProgressText(stopProgress())}
+              </span>
+            </Show>
           </span>
         </button>
       </footer>

@@ -115,6 +115,19 @@ describe('UserPrefsContext', () => {
       expect(prefs.chartSmoothing()).toBe('linear');
       expect(prefs.traceVisibility().pressure).toBe(false);
       expect(prefs.traceVisibility().targets).toBe(true);
+      // Saved before the rename: the old mix-temp flag carries over.
+      expect(prefs.traceVisibility().temp).toBe(false);
+    });
+
+    it('loads the temperature choice, coffee by default', () => {
+      const fresh = withProvider(new MemoryStorage(), () => useUserPrefs());
+      expect(fresh.shotTemperature()).toBe('coffee');
+      const storage = new MemoryStorage();
+      storage.setItem(STORAGE_KEY, JSON.stringify({ shotTemperature: 'mix' }));
+      expect(withProvider(storage, () => useUserPrefs()).shotTemperature()).toBe('mix');
+      const bad = new MemoryStorage();
+      bad.setItem(STORAGE_KEY, JSON.stringify({ shotTemperature: 'lava' }));
+      expect(withProvider(bad, () => useUserPrefs()).shotTemperature()).toBe('coffee');
     });
 
     it('mixes stored keys with defaults for missing ones', () => {
@@ -184,10 +197,10 @@ describe('UserPrefsContext', () => {
       const storage = new MemoryStorage();
       const prefs = withProvider(storage, () => useUserPrefs());
 
-      prefs.setTraceVisible('mixTemp', false);
+      prefs.setTraceVisible('temp', false);
 
       const v = prefs.traceVisibility();
-      expect(v.mixTemp).toBe(false);
+      expect(v.temp).toBe(false);
       expect(v.pressure).toBe(true);
       expect(v.flow).toBe(true);
       expect(v.targets).toBe(true);

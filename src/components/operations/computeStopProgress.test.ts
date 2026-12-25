@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { computeStopProgress } from './LiveEspressoView';
+import { computeStopProgress, stopProgressText } from './LiveEspressoView';
 import type { ProfileSnapshot } from '../../api';
 
 const profile = (totalSec: number, targetVolume?: number): ProfileSnapshot => ({
@@ -96,6 +96,11 @@ describe('computeStopProgress', () => {
     expect(r.value).toBe(1);
   });
 
+  it('commits to time before the clock starts (the clock icon and "0 / 30 s" show at once)', () => {
+    const r = computeStopProgress(NaN, 0, 0, 0, profile(30), true);
+    expect(r).toEqual({ trigger: 'time', value: 0, now: 0, target: 30 });
+  });
+
   it('handles a profile with steps missing `seconds` (older payloads) gracefully', () => {
     const p: ProfileSnapshot = {
       title: 'p',
@@ -105,5 +110,19 @@ describe('computeStopProgress', () => {
     const r = computeStopProgress(5, 36, 0, 10, p, true);
     expect(r.trigger).toBe('weight');
     expect(r.value).toBeCloseTo(5 / 36, 3);
+  });
+});
+
+describe('stopProgressText', () => {
+  it('where the shot is toward its stop, in the trigger\'s unit', () => {
+    expect(stopProgressText(computeStopProgress(24.06, 36, 0, 5, profile(30), true))).toBe('24.1 / 36 g');
+    expect(stopProgressText(computeStopProgress(NaN, 36, 0, 1, profile(30), true))).toBe('0.0 / 36 g');
+    expect(stopProgressText(computeStopProgress(NaN, 0, 40.4, 5, profile(30, 100), false))).toBe('40 / 100 mL');
+    expect(stopProgressText(computeStopProgress(NaN, 0, 0, 25.2, profile(127), true))).toBe('25 / 127 s');
+    expect(stopProgressText(computeStopProgress(NaN, 0, 0, 5, null, true))).toBe('');
+  });
+
+  it('past the stop it keeps counting (the fill is capped, the number is not)', () => {
+    expect(stopProgressText(computeStopProgress(37.2, 36, 0, 5, profile(30), true))).toBe('37.2 / 36 g');
   });
 });

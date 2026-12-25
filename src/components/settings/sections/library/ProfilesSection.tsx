@@ -2,31 +2,21 @@ import type { Component } from 'solid-js';
 import { ProfilePicker } from './ProfilePicker';
 
 /**
- * Profiles library — espresso profiles fetched from the gateway. Unlike
- * Beverages and Recipes (local-first, behind the Repository interface),
- * profiles are gateway-owned (reaprime/doc/Profiles.md) — this section
- * renders a read-only browse view of `/api/v1/profiles?visibility=visible`.
+ * Profiles library — every profile on the gateway (`/api/v1/profiles`,
+ * visible ones), browse-only. Profiles are gateway-owned
+ * (decaid/doc/Profiles.md), unlike Recipes and Routines.
  *
- * The `--fill` modifier on the wrapper makes the section claim the
- * available height of the settings sub-nav content area so the picker's
- * list + detail columns can each scroll independently instead of pushing
- * the whole page scroll. Other Library subsections (Beverages, Recipes)
- * don't use this — their list lengths are smaller and a page-level
- * scroll is fine.
+ * No heading: "Profiles" is already lit in the Library section list, and the
+ * picker's search / filter bar starts at the top of the card.
+ *
+ * The `--fill` modifiers make the section claim the content area's height so
+ * the picker's list and detail columns each scroll on their own instead of
+ * scrolling the whole page.
  */
 export const ProfilesSection: Component = () => (
   <div class="settings-section-stack settings-section-stack--fill">
-    <section
-      class="settings-section settings-section--fill"
-      aria-labelledby="library-profiles-heading"
-    >
-      <h2 id="library-profiles-heading">Profiles</h2>
-      <p class="settings-help">
-        Espresso profiles loaded on the gateway. Recipes pick one of these
-        to define how each shot is pulled. Browse-only for now — importing
-        and editing are still on the way.
-      </p>
-      <ProfilePicker />
+    <section class="settings-section settings-section--fill" aria-label="Profiles">
+      <ProfilePicker purpose="browse" />
     </section>
   </div>
 );

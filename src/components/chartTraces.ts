@@ -12,10 +12,12 @@
  */
 
 export const TRACE_COLOR = {
-  pressure: '#3b82f6', // blue
-  flow: '#f59e0b', // amber
+  // Pressure green / flow blue mirror the DE1 group head controller's ring,
+  // which shows live pressure and flow during a shot as green and blue LEDs.
+  pressure: '#22c55e', // green
+  flow: '#3b82f6', // blue
   weightFlow: '#a855f7', // purple
-  weight: '#22c55e', // green
+  weight: '#f59e0b', // amber
   mixTemperature: '#ef4444', // red
 } as const;
 
@@ -28,3 +30,15 @@ export const TRACE_TRANSFORM = {
   weight: (n: number) => n / 10,
   mixTemperature: (n: number) => n / 10,
 } as const;
+
+/**
+ * A pressure/flow target the step actually controls; `undefined` when it
+ * doesn't. The DE1 reports 0 for the value a step leaves alone (a flow step
+ * sends targetPressure 0, a pressure step targetFlow 0), which would draw a
+ * dashed target on the floor. So 0 counts as "not controlled" when the other
+ * target is above 0. Both 0 (a step that really holds 0) stays 0.
+ */
+export const controlledTarget = (
+  own: number | undefined,
+  other: number | undefined,
+): number | undefined => (own === 0 && other != null && other > 0 ? undefined : own);

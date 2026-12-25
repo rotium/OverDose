@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { render, screen, fireEvent, waitFor } from '@solidjs/testing-library';
+import { render, screen, fireEvent, waitFor, within } from '@solidjs/testing-library';
+import { DEFAULT_PROFILE_CHART } from '../../prefs';
 import { createSignal } from 'solid-js';
 import { Settings } from './Settings';
 import { UserPrefsProvider, useUserPrefs } from '../../UserPrefsContext';
@@ -162,9 +163,18 @@ describe('Settings', () => {
     it('toggling a trace checkbox updates the context', () => {
       const { prefs } = setup();
       fireEvent.click(screen.getByRole('tab', { name: 'App' }));
-      const before = prefs.traceVisibility().mixTemp;
-      fireEvent.click(screen.getByRole('checkbox', { name: 'Mix temp' }));
-      expect(prefs.traceVisibility().mixTemp).toBe(!before);
+      const before = prefs.traceVisibility().temp;
+      fireEvent.click(screen.getByRole('checkbox', { name: 'Temperature' }));
+      expect(prefs.traceVisibility().temp).toBe(!before);
+    });
+
+    it('the temperature choice and the shared lanes setting update the context', () => {
+      const { prefs } = setup();
+      fireEvent.click(screen.getByRole('tab', { name: 'App' }));
+      fireEvent.click(screen.getByTestId('pref-shot-temperature-mix'));
+      expect(prefs.shotTemperature()).toBe('mix');
+      fireEvent.click(screen.getByTestId('pref-chart-lanes-separate'));
+      expect(prefs.profileChart().lanes).toBe('separate');
     });
 
     it('toggles the step-boundaries default', () => {
@@ -175,34 +185,60 @@ describe('Settings', () => {
       expect(prefs.traceVisibility().steps).toBe(!before);
     });
 
-    it('toggles the profile-chart step boundaries (on by default)', () => {
+    it('profile picker: defaults, and each choice is saved', () => {
       const { prefs } = setup();
       fireEvent.click(screen.getByRole('tab', { name: 'App' }));
-      expect(prefs.profileChartSteps()).toBe(true);
-      fireEvent.click(
-        screen.getByRole('checkbox', { name: 'Show step boundaries' }),
-      );
-      expect(prefs.profileChartSteps()).toBe(false);
+      for (const k of ['type', 'author']) expect(screen.getByTestId(`pref-picker-filter-${k}`)).toBeChecked();
+      for (const k of ['source', 'style', 'scale']) expect(screen.getByTestId(`pref-picker-filter-${k}`)).not.toBeChecked();
+      // No Brewed filter while shot counts are off (profileUseSwitch.ts).
+      expect(screen.queryByTestId('pref-picker-filter-brewed')).toBeNull();
+      expect(screen.getByTestId('pref-picker-hideUtility-true')).toBeChecked();
+      expect(screen.getByTestId('pref-picker-thumbnails-true')).toBeChecked();
+      fireEvent.click(screen.getByTestId('pref-picker-filter-scale'));
+      fireEvent.click(screen.getByTestId('pref-picker-filter-author'));
+      fireEvent.click(screen.getByTestId('pref-picker-hideUtility-false'));
+      fireEvent.click(screen.getByTestId('pref-picker-thumbnails-false'));
+      expect(prefs.profilePicker()).toMatchObject({
+        filters: ['type', 'scale'],
+        hideUtility: false,
+        thumbnails: false,
+      });
     });
 
-    it('toggles the profile-chart step names (on by default)', () => {
+    it('profile chart: defaults are selected', () => {
       const { prefs } = setup();
       fireEvent.click(screen.getByRole('tab', { name: 'App' }));
-      expect(prefs.profileChartStepNames()).toBe(true);
-      fireEvent.click(screen.getByRole('checkbox', { name: 'Show step names' }));
-      expect(prefs.profileChartStepNames()).toBe(false);
+      expect(prefs.profileChart()).toEqual(DEFAULT_PROFILE_CHART);
+      expect(screen.getByRole('radio', { name: 'Compressed' })).toBeChecked();
+      expect(screen.getByRole('radio', { name: 'Hatched cap' })).toBeChecked();
+      expect(screen.getByRole('radio', { name: 'With rules' })).toBeChecked();
+      expect(screen.queryByRole('checkbox', { name: 'Shot stops at' })).toBeNull();
     });
 
-    it('disables step-names when step boundaries are off', () => {
+    it('profile chart: a radio choice updates its option', () => {
       const { prefs } = setup();
       fireEvent.click(screen.getByRole('tab', { name: 'App' }));
-      fireEvent.click(
-        screen.getByRole('checkbox', { name: 'Show step boundaries' }),
-      );
-      expect(prefs.profileChartSteps()).toBe(false);
-      expect(
-        screen.getByRole('checkbox', { name: 'Show step names' }),
-      ).toBeDisabled();
+      fireEvent.click(screen.getByRole('radio', { name: 'Separate lanes' }));
+      expect(prefs.profileChart().lanes).toBe('separate');
+      const limits = screen.getByRole('radiogroup', { name: 'Limits' });
+      fireEvent.click(within(limits).getByRole('radio', { name: 'Off' }));
+      expect(prefs.profileChart().limits).toBe('off');
+      // Other options keep their values.
+      expect(prefs.profileChart().exits).toBe('zones');
+    });
+
+    it('profile chart: row checkboxes toggle their option', () => {
+      const { prefs } = setup();
+      fireEvent.click(screen.getByRole('tab', { name: 'App' }));
+      fireEvent.click(screen.getByRole('checkbox', { name: 'Max time row' }));
+      expect(prefs.profileChart().timeRow).toBe(false);
+    });
+
+    it('profile step list mode', () => {
+      const { prefs } = setup();
+      fireEvent.click(screen.getByRole('tab', { name: 'App' }));
+      fireEvent.click(screen.getByRole('radio', { name: 'Full detail' }));
+      expect(prefs.profileStepList()).toBe('full');
     });
 
     it('toggles the profile-thumbnail step boundaries (off by default)', () => {

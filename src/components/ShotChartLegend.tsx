@@ -1,6 +1,7 @@
 import { For, Show, createMemo, type Accessor, type Component } from 'solid-js';
 import { TRACE_COLOR } from './chartTraces';
 import type { TraceKey, TraceVisibility } from '../prefs';
+import { useUserPrefsOptional } from '../UserPrefsContext';
 
 /** Legend trace declarations — mirrors the live view's legend. Colours come
  *  from `chartTraces.ts` so they never drift. */
@@ -14,7 +15,7 @@ const TRACES: Array<{
   { key: 'flow', name: 'flow', color: TRACE_COLOR.flow },
   { key: 'weightFlow', name: 'weight flow', color: TRACE_COLOR.weightFlow },
   { key: 'weight', name: 'weight', color: TRACE_COLOR.weight, suffix: '÷10' },
-  { key: 'mixTemp', name: 'mix temp', color: TRACE_COLOR.mixTemperature, suffix: '÷10' },
+  { key: 'temp', name: 'temp', color: TRACE_COLOR.mixTemperature, suffix: '÷10' },
 ];
 
 /**
@@ -30,6 +31,10 @@ export const ShotChartLegend: Component<{
   testIdPrefix: string;
 }> = (p) => {
   const tid = (s: string): string => `${p.testIdPrefix}-${s}`;
+  const prefs = useUserPrefsOptional();
+  // In its own lane the temperature has its own °C scale: no ÷10.
+  const suffix = (key: TraceKey, s?: string) =>
+    key === 'temp' && prefs?.profileChart().lanes === 'separate' ? undefined : s;
   const note = (key: TraceKey, label: string) => (
     <li>
       <button
@@ -73,8 +78,8 @@ export const ShotChartLegend: Component<{
                   aria-hidden="true"
                 />
                 <span class="legend-label">{item.name}</span>
-                <Show when={item.suffix}>
-                  <span class="legend-suffix">{item.suffix}</span>
+                <Show when={suffix(item.key, item.suffix)}>
+                  <span class="legend-suffix">{suffix(item.key, item.suffix)}</span>
                 </Show>
               </button>
             </li>

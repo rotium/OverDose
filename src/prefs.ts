@@ -10,6 +10,7 @@
  */
 
 import type { LogLevel } from './debugLog';
+import { PROFILE_USE_ENABLED } from './profile/profileUseSwitch';
 
 /**
  * Line smoothing for the live brew chart. Trade-offs:
@@ -30,7 +31,7 @@ export const DEFAULT_CHART_SMOOTHING: ChartSmoothing = 'rounded';
 
 /**
  * Per-trace visibility for the live brew chart, toggled by clicking the
- * legend. All-visible by default; the user can hide noise (e.g. mix-temp)
+ * legend. All-visible by default; the user can hide noise (e.g. temperature)
  * to focus on pressure/flow.
  *
  * `targets` is a single flag for all three dashed target traces — toggling
@@ -42,7 +43,9 @@ export interface TraceVisibility {
   flow: boolean;
   weightFlow: boolean;
   weight: boolean;
-  mixTemp: boolean;
+  /** Every temperature line (and, with separate lanes, the temperature lane).
+   *  Which lines those are is `ShotTemperature`. Was `mixTemp`. */
+  temp: boolean;
   targets: boolean;
   /** Vertical profile step-boundary lines on the chart. */
   steps: boolean;
@@ -50,32 +53,226 @@ export interface TraceVisibility {
 
 export type TraceKey = keyof TraceVisibility;
 
+/** Stored visibility over the defaults, so keys added later take their
+ *  default. A blob saved before `temp` carries its old `mixTemp` flag over. */
+export const loadTraceVisibility = (raw: unknown): TraceVisibility => {
+  const src = (raw && typeof raw === 'object' ? raw : {}) as Record<string, unknown>;
+  const out: TraceVisibility = { ...DEFAULT_TRACE_VISIBILITY };
+  for (const k of Object.keys(out) as TraceKey[]) {
+    if (typeof src[k] === 'boolean') out[k] = src[k] as boolean;
+  }
+  if (typeof src.temp !== 'boolean' && typeof src.mixTemp === 'boolean') out.temp = src.mixTemp;
+  return out;
+};
+
+/**
+ * Which temperatures the shot chart (live and review) draws:
+ *  - `coffee` — the profile's temperature (the coffee target) and what the
+ *               coffee got, at the group.
+ *  - `mix`    — those, plus the machine's mix target and mix water, faded:
+ *               how the firmware steered the water to get the coffee there.
+ */
+export type ShotTemperature = 'coffee' | 'mix';
+export const SHOT_TEMPERATURES: readonly ShotTemperature[] = ['coffee', 'mix'];
+export const DEFAULT_SHOT_TEMPERATURE: ShotTemperature = 'coffee';
+
 export const DEFAULT_TRACE_VISIBILITY: TraceVisibility = {
   pressure: true,
   flow: true,
   weightFlow: true,
   weight: true,
-  mixTemp: true,
+  temp: true,
   targets: true,
   steps: true,
 };
 
 /**
- * Profile-curve step markers. Independent of the live-chart `steps` trace flag
- * above — that one is legend-toggleable per shot; these govern the static
- * profile curve. Split full-size preview from the compact brew-prep thumbnail
- * because the thumbnail is glanceable and its dividers add noise there.
- *
- *  - `STEPS`           — full-size preview: dashed dividers + per-boundary
- *                        times (and name chips, gated by `STEP_NAMES`). On.
- *  - `STEP_NAMES`      — draw the step-name chips on the full-size preview.
- *                        On. No effect when `STEPS` is off (or in thumbnails,
- *                        which never draw names).
- *  - `STEPS_THUMBNAIL` — dividers on the compact brew-prep thumbnail. Off.
+ * Step dividers on the compact brew-prep profile thumbnail. Off — the
+ * thumbnail is glanceable and dividers add noise there.
  */
-export const DEFAULT_PROFILE_CHART_STEPS = true;
-export const DEFAULT_PROFILE_CHART_STEP_NAMES = true;
 export const DEFAULT_PROFILE_CHART_STEPS_THUMBNAIL = false;
+
+/**
+ * Full-size profile chart (the profile picker's preview). Each field picks how
+ * one part of the chart is drawn; see `profile/rulesChart.ts`. Local display
+ * prefs (per device), not gateway-shared.
+ *
+ *  - `width`       — step column widths: `compressed` (each step's max time
+ *                    ^ 0.65, so long steps shrink but short ones stay short)
+ *                    or `time` (true time).
+ *  - `lanes`       — `shared`: one 0–12 scale; `separate`: pressure, flow
+ *                    and temperature in a lane each, with their own scales.
+ *                    Also used by the shot chart (live and review), so the
+ *                    two always match.
+ *  - `repeat`      — when following steps share the same exit, limit or
+ *                    target: label it `once`, on `each` step, or `none` (no
+ *                    exit/limit labels at all; the marks still draw).
+ *  - `exits`       — pressure/flow exit rules as tinted `zones`, dashed
+ *                    `lines`, or `off`.
+ *  - `limits`      — limiter as a `hatch`ed cap, a `dotted` line, or `off`.
+ *  - `temperature` — a `line` on the ÷10 scale, a number `row`, or `off`.
+ *  - `axis`        — `grid` and scale, or `minimal` (targets written on
+ *                    their lines).
+ *  - `timeRow`     — each step's max time under the chart.
+ *  - `rulesRow`    — each step's own weight/volume rules under that.
+ */
+export interface ProfileChartOptions {
+  width: 'compressed' | 'time';
+  lanes: 'shared' | 'separate';
+  repeat: 'once' | 'each' | 'none';
+  exits: 'zones' | 'lines' | 'off';
+  limits: 'hatch' | 'dotted' | 'off';
+  temperature: 'line' | 'row' | 'off';
+  axis: 'grid' | 'minimal';
+  timeRow: boolean;
+  rulesRow: boolean;
+}
+
+export const DEFAULT_PROFILE_CHART: ProfileChartOptions = {
+  width: 'compressed',
+  lanes: 'shared',
+  repeat: 'once',
+  exits: 'zones',
+  limits: 'hatch',
+  temperature: 'line',
+  axis: 'grid',
+  timeRow: true,
+  rulesRow: true,
+};
+
+/** Allowed values of each choice field, in display order (default first). */
+export const PROFILE_CHART_CHOICES = {
+  width: ['compressed', 'time'],
+  lanes: ['shared', 'separate'],
+  repeat: ['once', 'each', 'none'],
+  exits: ['zones', 'lines', 'off'],
+  limits: ['hatch', 'dotted', 'off'],
+  temperature: ['line', 'row', 'off'],
+  axis: ['grid', 'minimal'],
+} as const satisfies {
+  [K in keyof ProfileChartOptions]?: readonly ProfileChartOptions[K][];
+};
+
+/** Rebuild options from a stored blob: unknown or invalid fields fall back to
+ *  their defaults, so an older or hand-edited blob can never break the chart. */
+export const sanitizeProfileChart = (raw: unknown): ProfileChartOptions => {
+  const src = (raw && typeof raw === 'object' ? raw : {}) as Record<string, unknown>;
+  const out: ProfileChartOptions = { ...DEFAULT_PROFILE_CHART };
+  for (const [k, allowed] of Object.entries(PROFILE_CHART_CHOICES)) {
+    const v = src[k];
+    if ((allowed as readonly unknown[]).includes(v)) {
+      (out as unknown as Record<string, unknown>)[k] = v;
+    }
+  }
+  for (const k of ['timeRow', 'rulesRow'] as const) {
+    if (typeof src[k] === 'boolean') out[k] = src[k] as boolean;
+  }
+  return out;
+};
+
+/** The profile picker list's sorts (labels live with the picker). Last and
+ *  Most brewed only while shot counts are on (PROFILE_USE_ENABLED). */
+export type PickerSort = 'az' | 'za' | 'last' | 'most' | 'author' | 'source' | 'type';
+export const PICKER_SORT_KEYS: readonly PickerSort[] = (
+  ['az', 'za', 'last', 'most', 'author', 'source', 'type'] as const
+).filter((k) => PROFILE_USE_ENABLED || (k !== 'last' && k !== 'most'));
+
+/** The profile picker's filters, in the order its bar shows them. Brewed only
+ *  while shot counts are on (PROFILE_USE_ENABLED). */
+export type PickerFilterKey = 'type' | 'author' | 'source' | 'brewed' | 'style' | 'scale';
+export const PICKER_FILTER_KEYS: readonly PickerFilterKey[] = (
+  ['type', 'author', 'source', 'brewed', 'style', 'scale'] as const
+).filter((k) => PROFILE_USE_ENABLED || k !== 'brewed');
+
+/**
+ * The profile picker's list:
+ *  - `filters`     — which filter buttons the bar shows (any, or none); the
+ *                    bar keeps PICKER_FILTER_KEYS order.
+ *  - `thumbnails`  — a small curve in each row; off, the list is narrower and
+ *                    the profile gets the room.
+ *  - `hideUtility` — leave calibration and cleaning profiles out when choosing
+ *                    for a shot or a recipe (the Library always lists all).
+ *  - `sort` / `groups` — the last sort picked, and whether it folds into groups.
+ */
+export interface ProfilePickerOptions {
+  filters: PickerFilterKey[];
+  thumbnails: boolean;
+  hideUtility: boolean;
+  sort: PickerSort;
+  groups: boolean;
+}
+
+export const DEFAULT_PROFILE_PICKER: ProfilePickerOptions = {
+  filters: PROFILE_USE_ENABLED ? ['type', 'author', 'brewed'] : ['type', 'author'],
+  thumbnails: true,
+  hideUtility: true,
+  sort: PROFILE_USE_ENABLED ? 'last' : 'az',
+  groups: true,
+};
+
+/** Rebuild from a stored blob; anything unknown takes its default. */
+export const sanitizeProfilePicker = (raw: unknown): ProfilePickerOptions => {
+  const src = (raw && typeof raw === 'object' ? raw : {}) as Record<string, unknown>;
+  const out: ProfilePickerOptions = { ...DEFAULT_PROFILE_PICKER, filters: [...DEFAULT_PROFILE_PICKER.filters] };
+  if (Array.isArray(src.filters)) {
+    out.filters = PICKER_FILTER_KEYS.filter((k) => (src.filters as unknown[]).includes(k));
+  }
+  if (PICKER_SORT_KEYS.includes(src.sort as PickerSort)) out.sort = src.sort as PickerSort;
+  for (const k of ['thumbnails', 'hideUtility', 'groups'] as const) {
+    if (typeof src[k] === 'boolean') out[k] = src[k] as boolean;
+  }
+  return out;
+};
+
+/**
+ * What the brew screen's profile picker had set when it last closed, so it
+ * reopens the same way: the ticked values per filter field, and the folded
+ * groups per sort. Not the search text (a one-off that would quietly hide
+ * profiles). Device-local.
+ */
+export interface PickerMemory {
+  filters: Record<string, string[]>;
+  folded: Record<string, string[]>;
+}
+
+export const EMPTY_PICKER_MEMORY: PickerMemory = { filters: {}, folded: {} };
+
+const stringLists = (raw: unknown): Record<string, string[]> => {
+  const out: Record<string, string[]> = {};
+  if (!raw || typeof raw !== 'object') return out;
+  for (const [k, v] of Object.entries(raw as Record<string, unknown>)) {
+    if (Array.isArray(v)) {
+      const list = v.filter((x): x is string => typeof x === 'string');
+      if (list.length) out[k] = list;
+    }
+  }
+  return out;
+};
+
+export const sanitizePickerMemory = (raw: unknown): PickerMemory => {
+  const src = (raw && typeof raw === 'object' ? raw : {}) as Record<string, unknown>;
+  return { filters: stringLists(src.filters), folded: stringLists(src.folded) };
+};
+
+/**
+ * Step list under the profile picker's chart: `name` (name and max time),
+ * `rules` (adds the step's target and every rule that can end it), or `full`
+ * (adds jump/ramp, temperature and limiter). Default `rules`.
+ */
+export type ProfileStepList = 'name' | 'rules' | 'full';
+export const PROFILE_STEP_LISTS: readonly ProfileStepList[] = ['name', 'rules', 'full'];
+export const DEFAULT_PROFILE_STEP_LIST: ProfileStepList = 'rules';
+
+/** Whether the profile picker's chart shows its rules (exits, limits,
+ *  temperature numbers, weight/volume row) or the simple view. Flipped from
+ *  the icon in the chart's corner. Default on. */
+export const DEFAULT_PROFILE_CHART_RULES = true;
+
+/** Whether the shot chart (live during a brew, and shot review) shows the
+ *  step rules — exit zones, limits, the running step's rules and what ended
+ *  each step — or the simple view. Flipped from the icon in the chart's
+ *  corner; separate from the profile picker's switch. Default on. */
+export const DEFAULT_SHOT_CHART_RULES = true;
 
 /**
  * Order of the recipe tiles on the Home picker:

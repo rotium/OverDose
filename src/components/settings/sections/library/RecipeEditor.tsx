@@ -708,11 +708,12 @@ export const RecipeEditor: Component<RecipeEditorProps> = (p) => {
                 open={profileDialogOpen()}
                 onClose={() => setProfileDialogOpen(false)}
                 title="Choose a profile"
-                description="Espresso profiles loaded on the gateway."
                 testId="recipe-profile-dialog"
                 maxWidthPx={1100}
+                headless
               >
                 <ProfilePicker
+                  purpose="recipe"
                   selectedId={r().profileId}
                   onSelect={handleProfileSelect}
                   onCancel={() => setProfileDialogOpen(false)}

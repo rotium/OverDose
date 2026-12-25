@@ -3,8 +3,10 @@ import {
   buildShotChartData,
   seriesShow,
   shotEndSec,
+  shotSamples,
   shotStepBoundaries,
 } from './ShotMiniChart';
+import { prepSpan, stepSpans } from './stepLayer';
 import { DEFAULT_TRACE_VISIBILITY } from '../prefs';
 import type { GatewayShotMeasurement, GatewayShotRecord } from '../api';
 
@@ -19,7 +21,8 @@ const measure = (
     flow: over.flow ?? 0,
     pressure: over.pressure ?? 0,
     mixTemperature: over.mixTemperature ?? 90,
-    groupTemperature: 0,
+    groupTemperature: over.groupTemperature ?? 0,
+    targetGroupTemperature: over.targetGroupTemperature,
     profileFrame: over.profileFrame,
     targetFlow: over.targetFlow,
     targetPressure: over.targetPressure,
@@ -33,14 +36,14 @@ const rec = (measurements: GatewayShotMeasurement[]): GatewayShotRecord =>
   ({ id: 's', timestamp: '', measurements }) as GatewayShotRecord;
 
 describe('buildShotChartData', () => {
-  it('returns 9 aligned arrays (time + 5 solid + 3 dashed targets)', () => {
+  it('returns 11 aligned arrays (time + 5 solid + 3 dashed targets + the mix pair)', () => {
     const data = buildShotChartData(rec([measure()]));
-    expect(data).toHaveLength(9);
+    expect(data).toHaveLength(11);
   });
 
-  it('returns 9 empty arrays for a record with no measurements', () => {
+  it('returns 11 empty arrays for a record with no measurements', () => {
     const data = buildShotChartData(rec([]));
-    expect(data).toHaveLength(9);
+    expect(data).toHaveLength(11);
     expect(data.every((a) => (a as number[]).length === 0)).toBe(true);
   });
 
@@ -57,17 +60,49 @@ describe('buildShotChartData', () => {
         }),
       ]),
     ) as number[][];
-    // idx 6 = target pressure (raw), 7 = target flow (raw), 8 = target mix (÷10)
+    // idx 6 = target pressure (raw), 7 = target flow (raw), 8 = the coffee
+    // target (°C) — here the mix target, as the record has no coffee reading.
     expect(data[6]![0]).toBe(8.5);
     expect(data[7]![0]).toBeCloseTo(2.2);
-    expect(data[8]![0]).toBeCloseTo(9.2); // 92 ÷ 10
+    expect(data[8]![0]).toBe(92);
   });
 
-  it('emits NaN for missing target setpoints (older records) so the line gaps', () => {
-    const data = buildShotChartData(rec([measure({ pressure: 9 })])) as number[][];
-    expect(Number.isNaN(data[6]![0]!)).toBe(true);
-    expect(Number.isNaN(data[7]![0]!)).toBe(true);
-    expect(Number.isNaN(data[8]![0]!)).toBe(true);
+  it('draws the coffee pair (°C), with the mix pair alongside', () => {
+    const data = buildShotChartData(
+      rec([measure({ mixTemperature: 95, targetMixTemperature: 98, groupTemperature: 87.5, targetGroupTemperature: 88 })]),
+    ) as (number | null)[][];
+    expect([data[4]![0], data[8]![0], data[9]![0], data[10]![0]]).toEqual([87.5, 88, 95, 98]);
+  });
+
+  it('without any coffee reading (older records) the mix pair stands in for it', () => {
+    const data = buildShotChartData(rec([measure({ mixTemperature: 95, targetMixTemperature: 98 })])) as (number | null)[][];
+    expect([data[4]![0], data[8]![0]]).toEqual([95, 98]);
+    expect(data[9]![0]).toBeNaN();
+    expect(data[10]![0]).toBeNull();
+  });
+
+  // null, not NaN: uPlot gaps only on null and joins across NaN with a line.
+  it('emits null for missing target setpoints (older records) so the line gaps', () => {
+    const data = buildShotChartData(rec([measure({ pressure: 9 })]));
+    expect(data[6]![0]).toBeNull();
+    expect(data[7]![0]).toBeNull();
+    expect(data[8]![0]).toBeNull();
+  });
+
+  it('gaps the target a step does not control (the DE1 sends 0 for it)', () => {
+    const data = buildShotChartData(
+      rec([
+        measure({ targetPressure: 0, targetFlow: 8 }), // flow step
+        measure({ targetPressure: 6, targetFlow: 0 }), // pressure step
+        measure({ targetPressure: 0, targetFlow: 0 }), // really holds 0
+      ]),
+    );
+    expect(data[6]![0]).toBeNull();
+    expect(data[7]![0]).toBe(8);
+    expect(data[6]![1]).toBe(6);
+    expect(data[7]![1]).toBeNull();
+    expect(data[6]![2]).toBe(0);
+    expect(data[7]![2]).toBe(0);
   });
 
   it('emits NaN weight when a frame had no scale', () => {
@@ -153,6 +188,28 @@ describe('shotEndSec', () => {
     expect(shotEndSec(r)).toBeCloseTo(26);
   });
 
+  it('a real DE1 shot that never logged its end: no end, not the leftover step', () => {
+    // The first samples still carry the previous shot's last step (6).
+    const r = rec([
+      sample(0, 6, 'preparingForShot'),
+      sample(6.5, 0, 'preinfusion'),
+      sample(11.5, 2, 'preinfusion'),
+      sample(12.5, 3, 'pouring'),
+      sample(22.8, 6, 'pouring'),
+    ]);
+    expect(shotEndSec(r)).toBeNull();
+  });
+
+  it('without state, ignores the step back from the leftover first step', () => {
+    const r = rec([
+      measure({ timestamp: iso(0), profileFrame: 6 }),
+      measure({ timestamp: iso(6), profileFrame: 0 }),
+      measure({ timestamp: iso(12), profileFrame: 2 }),
+      measure({ timestamp: iso(30), profileFrame: 0 }),
+    ]);
+    expect(shotEndSec(r)).toBeCloseTo(30);
+  });
+
   it('returns null when the shot only advances (no detectable tail)', () => {
     const r = rec([
       measure({ timestamp: iso(0), profileFrame: 0 }),
@@ -160,6 +217,20 @@ describe('shotEndSec', () => {
       measure({ timestamp: iso(20), profileFrame: 2 }),
     ]);
     expect(shotEndSec(r)).toBeNull();
+  });
+});
+
+describe('shotSamples', () => {
+  const iso = (sec: number) => new Date(2026, 5, 14, 9, 0, sec).toISOString();
+  const sample = (sec: number, frame: number, substate: string) =>
+    measure({ timestamp: iso(sec), profileFrame: frame, state: { state: 'espresso', substate } as GatewayShotMeasurement['machine']['state'] });
+
+  it('has no step while preparing, and the preparing phase as its own span', () => {
+    const s = shotSamples(
+      rec([sample(0, 0, 'preparingForShot'), sample(3, 0, 'preparingForShot'), sample(6, 0, 'preinfusion'), sample(9, 1, 'pouring')]),
+    );
+    expect(stepSpans(s).map((sp) => [sp.frame, sp.t0])).toEqual([[0, 6], [1, 9]]);
+    expect(prepSpan(s)).toMatchObject({ t0: 0, t1: 6 });
   });
 });
 

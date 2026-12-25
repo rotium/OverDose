@@ -1,9 +1,11 @@
 import { describe, expect, it } from 'vitest';
-import { render as solidRender, screen } from '@solidjs/testing-library';
+import { render as solidRender, screen, fireEvent } from '@solidjs/testing-library';
 import type { JSX } from 'solid-js';
 import { ProfilePreview } from './ProfilePreview';
 import type { ProfileRecord } from '../../../../api';
 import { WithPrefs } from '../../../../test/prefs';
+import { UserPrefsProvider } from '../../../../UserPrefsContext';
+import { MemoryStorage } from '../../../../test/memoryStorage';
 
 // ProfilePreview reads the profile-chart-steps pref; wrap every render in a
 // provider (fresh in-memory store) so the context resolves.
@@ -185,5 +187,93 @@ describe('ProfilePreview', () => {
     expect(screen.getByTestId('profile-preview-notes')).toHaveTextContent(
       'A flexible profile.',
     );
+  });
+
+  describe('step rules', () => {
+    const RULES_PROFILE = mkRecord({
+      profile: {
+        title: 'Rules',
+        target_weight: 36,
+        steps: [
+          {
+            name: 'Fill', pump: 'flow', transition: 'fast', seconds: 12, flow: 8, temperature: 93,
+            volume: 100, exit: { type: 'pressure', condition: 'over', value: 3 },
+          },
+          {
+            name: 'Pour', pump: 'pressure', transition: 'smooth', seconds: 30, pressure: 9,
+            temperature: 93, weight: 4, limiter: { value: 3.5, range: 0.6 },
+          },
+          { name: 'Tail', pump: 'pressure', seconds: 8, pressure: 6 },
+        ],
+      },
+    });
+    /** Render with a stored step-list mode. */
+    const renderWithList = (mode: string) => {
+      const storage = new MemoryStorage();
+      storage.setItem('starter-skin.prefs.v1', JSON.stringify({ profileStepList: mode }));
+      return solidRender(() => (
+        <UserPrefsProvider storage={storage}>
+          <ProfilePreview record={RULES_PROFILE} />
+        </UserPrefsProvider>
+      ));
+    };
+
+    it('"With rules" (default): every rule that can end a step, and the shot target', () => {
+      render(() => <ProfilePreview record={RULES_PROFILE} />);
+      const list = screen.getByTestId('profile-preview-steps');
+      const [fill, pour, tail] = [...list.querySelectorAll('li')];
+      expect(fill).toHaveTextContent('Fill · flow 8 mL/suntil pressure > 3 bar, 100 mL poured or 12 s');
+      expect(pour).toHaveTextContent('Pour · pressure 9 bar' + 'until 4 g in cupscale or 30 s');
+      // A step only its time can end.
+      expect(tail).toHaveTextContent('Tail · pressure 6 barfor 8 s');
+      // No time column in this mode: the time is on the "until" line.
+      expect(list).not.toHaveTextContent('max');
+      expect(screen.getByTestId('profile-preview-shot-stops')).toHaveTextContent('36 g in cup');
+    });
+
+    it('"Name and time": no rule lines, but still "max" and the shot target', () => {
+      renderWithList('name');
+      const list = screen.getByTestId('profile-preview-steps');
+      expect(list).toHaveTextContent('Fillmax 12 s');
+      expect(list).toHaveTextContent('Tail8 s');
+      expect(list).not.toHaveTextContent('until');
+      expect(list).not.toHaveTextContent('flow 8');
+      expect(screen.getByTestId('profile-preview-shot-stops')).toBeInTheDocument();
+    });
+
+    it('"Full detail": adds jump/ramp, temperature and limiter', () => {
+      renderWithList('full');
+      const list = screen.getByTestId('profile-preview-steps');
+      expect(list).toHaveTextContent('Fill · jumps to flow 8 mL/s · 93 °Cuntil');
+      expect(list).toHaveTextContent('Pour · ramps to pressure 9 bar · 93 °C · flow ≤ 3.5 mL/suntil');
+    });
+
+    it('the corner icon flips the chart between rules and simple, and is remembered', () => {
+      const storage = new MemoryStorage();
+      solidRender(() => (
+        <UserPrefsProvider storage={storage}>
+          <ProfilePreview record={RULES_PROFILE} />
+        </UserPrefsProvider>
+      ));
+      const toggle = screen.getByTestId('profile-preview-chart-rules-toggle');
+      expect(toggle).toHaveAttribute('aria-pressed', 'true');
+      expect(screen.getAllByTestId('profile-preview-chart-exit')).toHaveLength(1);
+      fireEvent.click(toggle);
+      expect(toggle).toHaveAttribute('aria-pressed', 'false');
+      expect(screen.queryAllByTestId('profile-preview-chart-exit')).toHaveLength(0);
+      expect(screen.queryAllByTestId('profile-preview-chart-temp')).toHaveLength(0);
+      expect(screen.getAllByTestId('profile-preview-chart-time')).toHaveLength(3);
+      expect(JSON.parse(storage.getItem('starter-skin.prefs.v1')!).profileChartRules).toBe(false);
+      fireEvent.click(toggle);
+      expect(screen.getAllByTestId('profile-preview-chart-exit')).toHaveLength(1);
+    });
+
+    it('the chart shows the exit, the limit and the max times', () => {
+      render(() => <ProfilePreview record={RULES_PROFILE} />);
+      expect(screen.getAllByTestId('profile-preview-chart-exit').map((t) => t.textContent)).toEqual(['>3']);
+      expect(screen.getAllByTestId('profile-preview-chart-limit').map((t) => t.textContent)).toEqual(['max 3.5']);
+      expect(screen.getAllByTestId('profile-preview-chart-time').map((t) => t.textContent)).toEqual(['≤12 s', '≤30 s', '8 s']);
+      expect(screen.getByTestId('profile-preview-chart-limit-hatch')).toBeInTheDocument();
+    });
   });
 });

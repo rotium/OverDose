@@ -52,7 +52,7 @@ describe('LibraryTab', () => {
     fireEvent.click(screen.getByRole('tab', { name: 'Beans' }));
     expect(screen.getByRole('heading', { name: 'Beans' })).toBeInTheDocument();
     fireEvent.click(screen.getByRole('tab', { name: 'Profiles' }));
-    expect(screen.getByRole('heading', { name: 'Profiles' })).toBeInTheDocument();
+    expect(screen.getByRole('region', { name: 'Profiles' })).toBeInTheDocument();
     fireEvent.click(screen.getByRole('tab', { name: 'Equipment' }));
     expect(screen.getByRole('heading', { name: 'Equipment' })).toBeInTheDocument();
   });

@@ -795,6 +795,15 @@ html {
   min-height: 240px;
 }
 
+/* Positioned box for the chart plus its corner rules switch. */
+.shot-chart-wrap {
+  position: relative;
+  display: flex;
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+}
+
 /* ─── Home host (inert wrapper during a brew) ─────────────────────── */
 
 /* The host doesn't constrain layout — it exists solely to receive the
@@ -896,6 +905,12 @@ html {
   font-size: 1rem;
   color: var(--muted);
   font-variant-numeric: tabular-nums;
+}
+
+/* The running step's rules after its name: quieter than the name. */
+.live-view__step-rules {
+  margin-left: 0.4em;
+  font-size: 0.8em;
 }
 
 /* Subtitle row: operation name on the left, brew-status stepper on the
@@ -1138,10 +1153,27 @@ html {
   position: relative;
   z-index: 1;
   display: inline-flex;
+  flex-direction: column;
   align-items: center;
   justify-content: center;
-  gap: 0.5rem;
+  gap: 1px;
   font-size: 1.1rem;
+}
+
+.live-view__stop-label {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.5rem;
+}
+
+/* "24.1 / 36 g" under STOP: where the shot is toward the stop the fill
+   counts. Tabular so the line doesn't jitter as the value ticks. */
+.live-view__stop-progress {
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0;
+  opacity: 0.8;
+  font-variant-numeric: tabular-nums;
 }
 
 /* Trigger icon as a corner badge — out of the way of the STOP label, but
@@ -1603,10 +1635,9 @@ html {
   flex-direction: column;
   flex: 1 1 auto;
   min-height: 0;
-  /* The picker provides its own internal padding for list + detail
-     columns, so drop the section's bottom padding to let the picker
-     reach the section edge. Keep the top padding for the heading. */
-  padding-bottom: 0;
+  /* The picker brings its own padding (its bar, list and detail columns)
+     and has no heading above it, so the card adds none. */
+  padding: 0;
   overflow: hidden;
 }
 
@@ -1693,6 +1724,8 @@ html {
   color: var(--muted);
   font-variant-numeric: tabular-nums;
 }
+
+.settings-checkbox__hint { color: var(--muted); }
 
 .settings-checkbox-grid {
   display: grid;
@@ -2270,11 +2303,48 @@ html {
 
 /* ─── Profile picker ──────────────────────────────────────────────── */
 
+/* Bar on top (search · filters · Sort), then list | profile, then (in a
+   dialog) the footer. The list column is a fixed width so the layout never
+   shifts as rows change: 380 px with thumbnails, 300 without; 50 less in the
+   Library, where the section list takes the left of the screen. */
 .profile-picker {
+  --picker-list-w: 380px;
+  position: relative;
   display: flex;
   flex-direction: column;
   min-height: 0;
   flex: 1 1 auto;
+}
+.profile-picker--no-thumbs { --picker-list-w: 300px; }
+.profile-picker--browse { --picker-list-w: 330px; }
+.profile-picker--browse.profile-picker--no-thumbs { --picker-list-w: 250px; }
+
+/* Until the first list arrives: grey shapes in the final layout. */
+.profile-picker__skeleton .sk,
+.profile-picker__skeleton .sk-detail .sk {
+  display: block;
+  background: #262626;
+  border-radius: 4px;
+  animation: picker-pulse 1.4s ease-in-out infinite;
+}
+.profile-picker__skeleton .sk--thumb {
+  flex: 0 0 auto;
+  width: 66px;
+  height: 30px;
+  border-radius: 5px;
+}
+.profile-picker__skeleton .sk-line {
+  display: flex;
+  justify-content: space-between;
+}
+.profile-picker__skeleton .sk-detail { padding: 16px 20px; overflow: hidden; }
+.profile-picker__skeleton .profile-picker__list { overflow: hidden; }
+@keyframes picker-pulse {
+  0%, 100% { opacity: 1; }
+  50% { opacity: 0.55; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .profile-picker__skeleton .sk { animation: none; }
 }
 
 .profile-picker__status {
@@ -2289,22 +2359,187 @@ html {
   color: var(--bad);
 }
 
-/* Master-detail split. Left column lists profiles, right column hosts
-   the preview pane. Each column scrolls independently so a long step
-   list doesn't push the chosen-profile row out of view.
+.profile-picker__bar {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 10px 12px 8px;
+  flex: 0 0 auto;
+}
 
-   `grid-template-rows: minmax(0, 1fr)` is load-bearing: without it the
-   grid's auto-row sizes to max item content, so the list grows to its
-   intrinsic height and the column's `overflow: auto` never triggers.
-   Setting an explicit fractional row forces the row to the grid
-   container's flex-allocated height. */
+.profile-picker__search {
+  flex: 0 1 170px;
+  min-width: 120px;
+  height: 34px;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 0 10px;
+  background: var(--bg-elev);
+  border: 1px solid var(--border-strong);
+  border-radius: 8px;
+  color: var(--muted);
+}
+.profile-picker__search svg { flex: 0 0 auto; opacity: 0.8; }
+.profile-picker__search input {
+  flex: 1;
+  min-width: 0;
+  background: none;
+  border: 0;
+  outline: none;
+  color: var(--fg);
+  font: inherit;
+  font-size: 14px;
+}
+.profile-picker__search input::-webkit-search-cancel-button { filter: invert(0.6); }
+
+.profile-picker__fbtn {
+  flex: 0 0 auto;
+  max-width: 150px;
+  height: 34px;
+  padding: 0 10px;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  border: 1px solid var(--border-strong);
+  border-radius: 8px;
+  background: var(--bg-elev);
+  color: #ccc;
+  font: inherit;
+  font-size: 13px;
+  white-space: nowrap;
+  cursor: pointer;
+}
+.profile-picker__fbtn-text { overflow: hidden; text-overflow: ellipsis; }
+.profile-picker__fbtn--on {
+  border-color: var(--accent);
+  background: #14233a;
+  color: #dbe8ff;
+}
+.profile-picker__caret { opacity: 0.6; font-size: 10px; }
+.profile-picker__count-badge {
+  background: var(--accent);
+  color: #fff;
+  border-radius: 9px;
+  font-size: 11px;
+  line-height: 17px;
+  padding: 0 6px;
+}
+.profile-picker__sort { margin-left: auto; max-width: 180px; }
+
+.profile-picker__clear {
+  background: none;
+  border: 0;
+  color: var(--muted);
+  font: inherit;
+  font-size: 13px;
+  padding: 0 6px;
+  height: 34px;
+  cursor: pointer;
+}
+.profile-picker__clear:hover { color: #ddd; }
+
+.profile-picker__menu {
+  position: absolute;
+  z-index: 5;
+  min-width: 220px;
+  max-height: 440px;
+  overflow-y: auto;
+  padding: 8px 10px;
+  background: #1d1d1d;
+  border: 1px solid var(--border-strong);
+  border-radius: 10px;
+  box-shadow: 0 10px 30px rgba(0, 0, 0, 0.65);
+}
+.profile-picker__menu-head {
+  margin: 4px 6px;
+  font-size: 11px;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--muted);
+}
+.profile-picker__menu-sep { border-top: 1px solid var(--border); margin: 6px 0; }
+.profile-picker__menu-item {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 6px;
+  border: 0;
+  border-radius: 6px;
+  background: none;
+  color: #ddd;
+  font: inherit;
+  font-size: 14px;
+  text-align: left;
+  cursor: pointer;
+}
+.profile-picker__menu-item:hover { background: #262626; }
+.profile-picker__menu-item--on { color: #fff; font-weight: 600; }
+.profile-picker__check { width: 14px; color: var(--accent); }
+.profile-picker__opt {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 4px;
+  font-size: 14px;
+  color: #ccc;
+  cursor: pointer;
+}
+.profile-picker__opt input { accent-color: var(--accent); width: 16px; height: 16px; margin: 0; }
+.profile-picker__opt-count {
+  margin-left: auto;
+  padding-left: 16px;
+  color: var(--muted-2);
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+}
+.profile-picker__opt--zero { opacity: 0.35; }
+
+/* Master-detail split. `grid-template-rows: minmax(0, 1fr)` is load-bearing:
+   without it the row sizes to its content and the columns never scroll. */
 .profile-picker__split {
   display: grid;
-  grid-template-columns: minmax(220px, 38%) 1fr;
+  grid-template-columns: var(--picker-list-w) minmax(0, 1fr);
   grid-template-rows: minmax(0, 1fr);
   min-height: 0;
   flex: 1 1 auto;
   border-top: 1px solid var(--border);
+}
+
+.profile-picker__listcol {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  min-width: 0;
+}
+
+.profile-picker__count {
+  display: flex;
+  justify-content: space-between;
+  padding: 8px 14px 4px;
+  font-size: 12px;
+  color: var(--muted);
+}
+.profile-picker__all { display: flex; gap: 10px; }
+.profile-picker__all button {
+  background: none;
+  border: 0;
+  padding: 0;
+  color: var(--muted);
+  font: inherit;
+  font-size: 12px;
+  cursor: pointer;
+}
+.profile-picker__all button:hover { color: #ddd; }
+
+.profile-picker__none {
+  margin: 2rem 1rem;
+  text-align: center;
+  color: var(--muted);
+  font-size: 14px;
+  line-height: 1.5;
 }
 
 .profile-picker__detail {
@@ -2326,23 +2561,67 @@ html {
   background: var(--bg-elev);
 }
 
+/* What the choice sets ("For this shot only"), where the dialog title was. */
+.profile-picker__note {
+  margin-right: auto;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 13px;
+  color: #c9d6ea;
+}
+.profile-picker__note::before {
+  content: '';
+  width: 6px;
+  height: 6px;
+  border-radius: 3px;
+  background: var(--accent);
+}
+
 .profile-picker__list {
   list-style: none;
   margin: 0;
-  padding: 0.5rem 0;
-  display: flex;
-  flex-direction: column;
-  overflow: auto;
+  padding: 0 6px 10px;
+  overflow-y: auto;
   min-height: 0;
+  flex: 1 1 auto;
 }
 
-.profile-row {
-  border-bottom: 1px solid var(--border);
+.profile-picker__group-rows {
+  list-style: none;
+  margin: 0;
+  padding: 0;
 }
-
-.profile-row:last-child {
-  border-bottom: none;
+.profile-picker__group-head {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  /* Opaque, to cover rows scrolling under it: the dialog's and the
+     Library card's background. */
+  background: var(--bg-elev);
+  width: 100%;
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  padding: 9px 8px 7px;
+  border: 0;
+  border-bottom: 1px solid #1e1e1e;
+  color: var(--muted);
+  font: inherit;
+  font-size: 11px;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  cursor: pointer;
 }
+.profile-picker__group-head:hover { color: #ccc; }
+.profile-picker__group-head > span:last-child { letter-spacing: 0; text-transform: none; }
+.profile-picker__chev {
+  display: inline-block;
+  width: 14px;
+  font-size: 10px;
+  transition: transform 120ms;
+}
+.profile-picker__group-head--folded .profile-picker__chev { transform: rotate(-90deg); }
 
 .profile-row__button {
   width: 100%;
@@ -2356,11 +2635,12 @@ html {
 }
 
 .profile-row__inner {
-  padding: 0.85rem 1.25rem;
   display: flex;
-  flex-direction: column;
-  gap: 0.4rem;
-  border-left: 3px solid transparent;
+  align-items: center;
+  gap: 10px;
+  padding: 7px 8px;
+  border: 1px solid transparent;
+  border-radius: 7px;
   transition: background 120ms ease, border-color 120ms ease;
 }
 
@@ -2370,37 +2650,88 @@ html {
 }
 
 .profile-row[data-previewed] .profile-row__inner {
-  background: rgba(80, 130, 255, 0.08);
-  border-left-color: var(--accent, #5a8cff);
+  background: #14233a;
+  border-color: #24406a;
 }
 
-/* `selected` ≠ `previewed`: selected is what the Recipe has pinned
-   (shown by the ✓ in the row head). When the user is browsing a different
-   row, we keep a subtle pin indicator on the selected row even if it's
-   not highlighted — but the highlight goes to whatever's being previewed. */
-.profile-row[data-selected]:not([data-previewed]) .profile-row__inner {
-  background: rgba(255, 255, 255, 0.015);
+.profile-row__thumb {
+  flex: 0 0 auto;
+  background: #141414;
+  border: 1px solid #222;
+  border-radius: 5px;
 }
+
+.profile-row__text { flex: 1; min-width: 0; }
 
 .profile-row__head {
   display: flex;
   align-items: baseline;
-  gap: 0.6rem;
+  gap: 8px;
 }
 
 .profile-row__title {
   flex: 1;
-  font-size: 1.02rem;
+  min-width: 0;
+  font-size: 14px;
   font-weight: 600;
   color: var(--fg);
+  white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
+}
+
+.profile-row__type {
+  flex: 0 0 auto;
+  font-size: 10.5px;
+  border: 1px solid var(--border-strong);
+  border-radius: 4px;
+  padding: 0 4px;
+  color: #aaa;
+}
+
+/* Not espresso: pour-over, manual, calibration or cleaning. */
+.profile-row__type-icon {
+  flex: 0 0 auto;
+  align-self: center;
+  display: inline-flex;
+  color: #9aa3ad;
 }
 
 .profile-row__selected {
   flex: 0 0 auto;
   color: var(--accent, #5a8cff);
   font-weight: 700;
+}
+
+/* Needs a scale: a step ends on weight. */
+.profile-row__scale {
+  flex: 0 0 auto;
+  align-self: center;
+  display: inline-flex;
+  color: #c8a24a;
+}
+
+/* Second line: what the profile is (creator, left) and what you did with it
+   (shots · last brewed, right, in a cooler tone). */
+.profile-row__sub {
+  display: flex;
+  align-items: baseline;
+  gap: 10px;
+  margin-top: 1px;
+  font-size: 12px;
+  color: var(--muted);
+  white-space: nowrap;
+}
+.profile-row__author {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.profile-row__use {
+  flex: 0 0 auto;
+  color: #9db0c8;
+  font-variant-numeric: tabular-nums;
 }
 
 .profile-row__chip {
@@ -2425,6 +2756,11 @@ html {
   color: var(--muted);
 }
 
+.profile-row__chip--scale {
+  color: #e2bd63;
+  border-color: #6b5520;
+}
+
 .profile-row__badge {
   display: inline-flex;
   align-items: center;
@@ -2439,18 +2775,6 @@ html {
 .profile-row__badge--default {
   background: rgba(80, 130, 255, 0.15);
   color: var(--accent, #5a8cff);
-}
-
-.profile-row__author {
-  font-size: 0.82rem;
-  color: var(--muted);
-  font-style: italic;
-  margin-top: 0.1rem;
-}
-
-.profile-row__inner--two-line {
-  padding-top: 0.65rem;
-  padding-bottom: 0.65rem;
 }
 
 /* ─── Profile preview pane ────────────────────────────────────────── */
@@ -2494,6 +2818,17 @@ html {
   font-size: 0.85rem;
   color: var(--muted);
   font-style: italic;
+}
+
+.profile-preview__use {
+  margin: 0.2rem 0 0;
+  font-size: 0.85rem;
+  color: var(--muted);
+}
+.profile-preview__use b {
+  color: var(--fg);
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
 }
 
 .profile-preview__chips {
@@ -2603,11 +2938,11 @@ html {
 }
 
 .profile-preview__chart-swatch--pressure {
-  background: #3b82f6;
+  background: #22c55e;
 }
 
 .profile-preview__chart-swatch--flow {
-  background: #f59e0b;
+  background: #3b82f6;
 }
 
 .profile-preview__chart-swatch--temperature {
@@ -2639,8 +2974,9 @@ html {
 }
 
 .profile-preview__step {
-  display: flex;
-  justify-content: space-between;
+  display: grid;
+  grid-template-columns: 1.7em 1fr auto;
+  column-gap: 0.25rem;
   font-size: 0.85rem;
   color: var(--fg);
   padding: 0.25rem 0;
@@ -2651,9 +2987,123 @@ html {
   border-bottom: none;
 }
 
+.profile-preview__step-num {
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  color: var(--muted);
+}
+
+/* Number and name match the chart's step-name colours: green pressure, blue flow. */
+.profile-preview__step[data-kind='pressure'] :is(.profile-preview__step-num, .profile-preview__step-name) {
+  color: #7ee2a2;
+}
+
+.profile-preview__step[data-kind='flow'] :is(.profile-preview__step-num, .profile-preview__step-name) {
+  color: #9cc2ff;
+}
+
+.profile-preview__step-main {
+  min-width: 0;
+}
+
+.profile-preview__step-action,
+.profile-preview__step-until {
+  color: #aaa;
+}
+
+.profile-preview__step-until {
+  font-size: 0.8125rem;
+}
+
 .profile-preview__step-time {
   color: var(--muted);
   font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+/* "max 12 s": a rule can end the step sooner, so the time is a maximum. */
+.profile-preview__step-time[data-early] {
+  color: #bbb;
+}
+
+.profile-preview__step-head {
+  display: flex;
+  justify-content: space-between;
+  gap: 0.75rem;
+}
+
+.profile-preview__scale-tag {
+  font-size: 0.7rem;
+  color: #cfe0ff;
+  background: #22344d;
+  border-radius: 4px;
+  padding: 0 0.25rem;
+  margin-left: 0.2rem;
+  vertical-align: 1px;
+}
+
+.profile-preview__step--shot {
+  display: block;
+  border-top: 1px solid var(--border-strong);
+  margin-top: 0.25rem;
+  padding-top: 0.45rem;
+}
+
+/* Step-rules chart (profile picker). Drawn at the container's pixel width. */
+.profile-rules-chart {
+  position: relative;
+  width: 100%;
+  min-width: 0;
+}
+
+/* 1 px tall (Chrome reports no size for a zero-area box), pulled back by
+   the margin so it takes no space. */
+.profile-rules-chart__sizer {
+  width: 100%;
+  height: 1px;
+  margin-bottom: -1px;
+}
+
+/* Simple / rules switch in the chart's empty top-left corner. */
+.profile-rules-chart__corner {
+  position: absolute;
+  left: 2px;
+  top: 2px;
+  display: grid;
+  place-items: center;
+  padding: 0;
+  border: 1px solid var(--border-strong);
+  border-radius: 6px;
+  background: var(--bg-elev);
+  color: var(--muted);
+  cursor: pointer;
+}
+
+/* A bigger touch target than the 26 px it draws. */
+.profile-rules-chart__corner::before {
+  content: '';
+  position: absolute;
+  inset: -6px;
+}
+
+.profile-rules-chart__corner[aria-pressed='true'] {
+  color: #cfe0ff;
+  border-color: var(--accent);
+  background: #16243b;
+}
+
+.profile-rules-chart svg {
+  display: block;
+  max-width: 100%;
+  height: auto;
+}
+
+/* Keeps labels readable where they cross lines or zones. */
+.profile-rules-chart__halo {
+  paint-order: stroke;
+  stroke: var(--bg-elev);
+  stroke-width: 3px;
+  stroke-linejoin: round;
 }
 
 /* ─── Routine editor ─────────────────────────────────────────────── */
@@ -5680,6 +6130,10 @@ html {
   top: 1.05rem;
   right: 1.6rem;
 }
+/* With the step names band above the plot, sit just under the band instead. */
+.shot-review__chart:has(.shot-chart-wrap--layer) .shot-review__expand {
+  top: 46px;
+}
 /* On the Last Shot card the button sits on the card's elevated surface
    (--bg-elev) rather than the page background the review charts use, so match
    that tone — same translucency so the curve still shows through. */
@@ -6236,4 +6690,9 @@ input[inputmode='none']:focus {
 .gw-offline__retry {
   margin-top: 0.2rem;
   padding-inline: 1.6rem;
+}
+
+/* Review chart with its step layer: the wrapper takes the chart's place. */
+.shot-chart-wrap--fill {
+  flex: 1 1 auto;
 }

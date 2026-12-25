@@ -45,6 +45,8 @@ const frame = (over: Partial<LiveShotFrame> = {}): LiveShotFrame => ({
   targetPressure: 0,
   targetFlow: 0,
   targetMixTemperature: 92,
+  groupTemperature: 88,
+  targetGroupTemperature: 88,
   machineTimestamp: '2026-05-22T08:00:00.000Z',
   substate: 'idle',
   profileFrame: 0,
@@ -134,6 +136,8 @@ describe('LiveEspressoView', () => {
       const fill = screen.getByTestId('live-view-stop-fill') as HTMLElement;
       // 25/36 ≈ 69.4%
       expect(parseFloat(fill.style.width)).toBeCloseTo(69.4, 0);
+      // …and where it is, under STOP.
+      expect(screen.getByTestId('live-view-stop-progress')).toHaveTextContent('25.0 / 36 g');
       expect(
         screen.getByTestId('live-view-stop-trigger-weight'),
       ).toBeInTheDocument();
@@ -172,6 +176,7 @@ describe('LiveEspressoView', () => {
       const fill = screen.getByTestId('live-view-stop-fill') as HTMLElement;
       // 20/50 = 40%
       expect(parseFloat(fill.style.width)).toBeCloseTo(40, 0);
+      expect(screen.getByTestId('live-view-stop-progress')).toHaveTextContent('20 / 50 mL');
       expect(
         screen.getByTestId('live-view-stop-trigger-volume'),
       ).toBeInTheDocument();
@@ -403,7 +408,7 @@ describe('LiveEspressoView', () => {
         screen.getByTestId('legend-toggle-weightFlow'),
       ).toHaveAttribute('aria-pressed', 'false');
       // Others stay visible.
-      for (const key of ['pressure', 'flow', 'weight', 'mixTemp', 'targets']) {
+      for (const key of ['pressure', 'flow', 'weight', 'temp', 'targets']) {
         expect(screen.getByTestId(`legend-toggle-${key}`)).toHaveAttribute(
           'aria-pressed',
           'true',
@@ -427,7 +432,7 @@ describe('LiveEspressoView', () => {
         expect(labels).toContain('flow');
         expect(labels).toContain('weight flow');
         expect(labels).toContain('weight');
-        expect(labels).toContain('mix temp');
+        expect(labels).toContain('temp');
         expect(labels).toContain('targets');
       });
     });
@@ -473,6 +478,40 @@ describe('LiveEspressoView', () => {
         expect(screen.getByTestId('live-view-step')).toHaveTextContent(
           /step: Ramp up/,
         );
+      });
+    });
+
+    it('follows the step name with its rules, short', () => {
+      inRoot(() => {
+        const acc = createLiveShotAccumulator();
+        acc.start({
+          profile: {
+            title: 'Rules',
+            steps: [
+              {
+                name: 'fill',
+                pump: 'flow',
+                flow: 8,
+                seconds: 12,
+                volume: 100,
+                exit: { type: 'pressure', condition: 'over', value: 3 },
+              } as { name: string },
+            ],
+          },
+        });
+        acc.append(frame({ profileFrame: 0, substate: 'pouring' }));
+        render(() => <LiveEspressoView acc={acc} onStop={() => {}} scaleConnected={() => true} />);
+        expect(screen.getByTestId('live-view-step-rules')).toHaveTextContent('>3 bar · 100 mL · 12 s');
+      });
+    });
+
+    it('shows no rules text for a step with no time (nothing to read)', () => {
+      inRoot(() => {
+        const acc = createLiveShotAccumulator();
+        acc.start({ profile: { title: 'Bare', steps: [{ name: 'ramp up' }] } });
+        acc.append(frame({ profileFrame: 0, substate: 'pouring' }));
+        render(() => <LiveEspressoView acc={acc} onStop={() => {}} scaleConnected={() => true} />);
+        expect(screen.queryByTestId('live-view-step-rules')).not.toBeInTheDocument();
       });
     });
 

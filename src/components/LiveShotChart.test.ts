@@ -1,5 +1,8 @@
 import { describe, expect, it } from 'vitest';
-import { resolveSeriesVisibility } from './LiveShotChart';
+import { liveRunTarget, liveStepSamples, resolveSeriesVisibility } from './LiveShotChart';
+import { prepSpan, stepSpans } from './stepLayer';
+import { createLiveShotAccumulator } from '../liveShot';
+import type { MachineSubstate } from '../snapshot';
 import type { TraceVisibility } from '../prefs';
 
 const allOn: TraceVisibility = {
@@ -7,7 +10,7 @@ const allOn: TraceVisibility = {
   flow: true,
   weightFlow: true,
   weight: true,
-  mixTemp: true,
+  temp: true,
   targets: true,
   steps: true,
 };
@@ -86,5 +89,64 @@ describe('resolveSeriesVisibility', () => {
     expect(r[6]).toBe(true);
     expect(r[7]).toBe(true);
     expect(r[8]).toBe(true);
+  });
+});
+
+describe('resolveSeriesVisibility — temperatures', () => {
+  it('shows the coffee pair; the faded mix pair only with "Coffee and mix"', () => {
+    const coffee = resolveSeriesVisibility(allOn, 'coffee');
+    expect([coffee[4], coffee[8], coffee[9], coffee[10]]).toEqual([true, true, false, false]);
+    const mix = resolveSeriesVisibility(allOn, 'mix');
+    expect([mix[4], mix[8], mix[9], mix[10]]).toEqual([true, true, true, true]);
+  });
+
+  it('the temp toggle hides all four; targets hides both dashed ones', () => {
+    const off = resolveSeriesVisibility({ ...allOn, temp: false }, 'mix');
+    expect([off[4], off[8], off[9], off[10]]).toEqual([false, false, false, false]);
+    const noTargets = resolveSeriesVisibility({ ...allOn, targets: false }, 'mix');
+    expect([noTargets[4], noTargets[8], noTargets[9], noTargets[10]]).toEqual([true, false, true, false]);
+  });
+});
+
+describe('live step layer input', () => {
+  const feed = (rows: Array<[number, MachineSubstate, number, number, number]>) => {
+    const acc = createLiveShotAccumulator();
+    acc.start(null);
+    for (const [sec, substate, profileFrame, targetPressure, targetFlow] of rows) {
+      acc.append({
+        tMs: sec * 1000, pressure: 0, flow: 0, weightFlow: NaN, weight: NaN, mixTemperature: 90,
+        targetPressure, targetFlow, targetMixTemperature: 92, groupTemperature: 88, targetGroupTemperature: 88,
+        machineTimestamp: '', substate, profileFrame,
+      });
+    }
+    return acc.buffers;
+  };
+
+  it('has no step while warming up (a real DE1 reports the last shot\'s step then)', () => {
+    const b = feed([
+      [0, 'preparingForShot', 6, 0, 2],
+      [3, 'preparingForShot', 6, 0, 2],
+    ]);
+    expect(stepSpans(liveStepSamples(b))).toEqual([]);
+  });
+
+  it('starts the steps when the shot does', () => {
+    const b = feed([
+      [0, 'preparingForShot', 6, 0, 2],
+      [6.5, 'preinfusion', 0, 0, 7],
+      [11.5, 'preinfusion', 2, 7.3, 0],
+    ]);
+    expect(stepSpans(liveStepSamples(b)).map((s) => [s.frame, s.t0])).toEqual([[0, 6.5], [2, 11.5]]);
+    expect(prepSpan(liveStepSamples(b))).toMatchObject({ t0: 0, t1: 6.5 });
+  });
+
+  it('gives the machine\'s latest target for the running pump, none for the one it doesn\'t control', () => {
+    const b = feed([
+      [0, 'pouring', 4, 3, 0],
+      [1, 'pouring', 4, 6.4, 0],
+    ]);
+    expect(liveRunTarget(b, 'pressure')).toBe(6.4);
+    expect(liveRunTarget(b, 'flow')).toBeUndefined();
+    expect(liveRunTarget(b, null)).toBeUndefined();
   });
 });

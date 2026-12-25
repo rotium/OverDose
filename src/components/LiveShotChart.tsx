@@ -1,6 +1,7 @@
 import uPlot from 'uplot';
 import 'uplot/dist/uPlot.min.css';
 import {
+  Show,
   createEffect,
   onCleanup,
   onMount,
@@ -11,18 +12,46 @@ import type { ProfileSnapshot } from '../api';
 import type { LiveShotBuffers } from '../liveShot';
 import {
   DEFAULT_CHART_SMOOTHING,
+  DEFAULT_PROFILE_CHART,
+  DEFAULT_SHOT_TEMPERATURE,
   DEFAULT_TRACE_VISIBILITY,
   type ChartSmoothing,
+  type ShotTemperature,
   type TraceVisibility,
 } from '../prefs';
-import { TRACE_COLOR, TRACE_TRANSFORM } from './chartTraces';
+import { useUserPrefsOptional } from '../UserPrefsContext';
+import { TRACE_COLOR, TRACE_TRANSFORM, controlledTarget } from './chartTraces';
 import {
-  STEP_OVERSHOOT,
-  stepLabelFontPx,
-  setStepLabelFont,
-  drawStepLine,
-  drawStepChip,
-} from './chartSteps';
+  MIX_FADED,
+  SERIES_SCALE,
+  axisTicks,
+  laneLayout,
+  paintLanes,
+  paintShortfall,
+  scaleRanges,
+  seriesVisibility,
+  temperatureSeries,
+  type LaneGeom,
+  type Lanes,
+} from './chartLanes';
+import {
+  AHEAD_SEC,
+  LAYER_AXIS_SIZE,
+  LAYER_PAD_TOP,
+  canvasMeasure,
+  inferStepEnd,
+  layerSteps,
+  layoutStepLayer,
+  paintStepLayer,
+  prepSpan,
+  stepSpans,
+  type EndKind,
+  type Lane,
+  type LayerStep,
+  type ShotSamples,
+  type StepLayer,
+} from './stepLayer';
+import { RulesToggle } from './RulesToggle';
 
 /**
  * Streaming uPlot chart for the live brew drawer. Hot path bypasses Solid
@@ -30,17 +59,15 @@ import {
  * caller's typed-array buffers up to the current cursor and calls
  * `chart.setData()` once. Per-frame data never touches Solid signals.
  *
- * Single Y axis (~0–12, unitless). Per-trace transforms on the way in so
- * everything lands on one ruler:
+ * With shared lanes everything lands on one ~0–12 ruler: pressure and flow
+ * raw, weight ÷10, temperatures ÷10 (their `yt` scale is 0–120 °C). With
+ * separate lanes pressure, flow and temperature get a lane each — see
+ * `chartLanes.ts`. Which temperatures show is the `ShotTemperature` pref:
+ * the coffee pair, or that plus the mix pair faded; separate lanes in
+ * `coffee` also shade where the mix water was under its target.
  *
- *   pressure        raw     (bar, 0–~12)
- *   flow            raw     (mL/s, 0–~6)
- *   weight          ÷ 10    (g → 0–~5 for a 50 g shot)
- *   mixTemperature  ÷ 10    (°C → 8.0–9.5)
- *
- * Targets paint as dashed siblings using the same transforms. The readouts
- * row in LiveEspressoView carries the real units; the chart's y-axis is
- * purely a visual ruler.
+ * Targets paint as dashed siblings. The readouts row in LiveEspressoView
+ * carries the real units.
  */
 export interface LiveShotChartProps {
   buffers: LiveShotBuffers;
@@ -61,10 +88,16 @@ export interface LiveShotChartProps {
    * `DEFAULT_TRACE_VISIBILITY` (all visible).
    */
   visibility?: Accessor<TraceVisibility>;
+  /** Step layer: the rules (default) or the simple view. */
+  rules?: Accessor<boolean>;
+  /** When set, a corner icon flips `rules`. */
+  onRulesChange?: (rules: boolean) => void;
 }
 
 const X_SCALE = 'x';
 const Y_SCALE = 'y';
+const YF_SCALE = 'yf';
+const YT_SCALE = 'yt';
 
 // Per-trace transforms — shared with ShotMiniChart via `chartTraces.ts`.
 // Centralising keeps the live chart and the historical mini chart aligned
@@ -82,6 +115,19 @@ const sliceArray = (src: Float64Array, n: number, f: (x: number) => number): num
   return out;
 };
 
+// A pressure/flow target, gapped where the step doesn't control it. The gap
+// must be null: uPlot gaps only on null and joins across NaN with a line.
+const sliceTarget = (src: Float64Array, other: Float64Array, n: number, f: (x: number) => number): (number | null)[] => {
+  const out = new Array<number | null>(n);
+  for (let i = 0; i < n; i++) {
+    const v = controlledTarget(src[i]!, other[i]!);
+    out[i] = v == null ? null : f(v);
+  }
+  return out;
+};
+
+const sliceTemp = (src: Float64Array): ((i: number) => number) => (i) => src[i]!;
+
 const sliceXSeconds = (src: Float64Array, n: number): number[] => {
   const out = new Array<number>(n);
   for (let i = 0; i < n; i++) out[i] = src[i]! / 1000;
@@ -89,91 +135,141 @@ const sliceXSeconds = (src: Float64Array, n: number): number[] => {
 };
 
 /**
- * Resolve effective per-series visibility from the user's preference set.
- * Extracted so we can unit-test the AND-logic that gates target lines on
- * both their primary AND the master `targets` flag — and so the chart's
- * effect stays a thin one-line-per-series translator.
- *
- * Returns one entry per uPlot series index (1-based; index 0 is the X
- * axis). Pure function — same input always yields same output, no side
- * effects.
+ * Effective per-series visibility (1-based uPlot indexes; see
+ * `SERIES_SCALE`): targets need their primary AND the master `targets` flag,
+ * and the mix pair shows only with the `mix` temperature choice. Pure.
  */
 export const resolveSeriesVisibility = (
   v: TraceVisibility,
-): Record<1 | 2 | 3 | 4 | 5 | 6 | 7 | 8, boolean> => ({
-  1: v.pressure,
-  2: v.flow,
-  3: v.weight,
-  4: v.mixTemp,
-  5: v.weightFlow,
-  // Target lines: shown only when BOTH the primary is shown AND the
-  // master targets flag is on. If the user hides the targets master,
-  // re-enabling a primary does NOT bring its target back.
-  6: v.pressure && v.targets,
-  7: v.flow && v.targets,
-  8: v.mixTemp && v.targets,
+  temperature: ShotTemperature = DEFAULT_SHOT_TEMPERATURE,
+): Record<number, boolean> => seriesVisibility(v, temperature);
+
+/** The live buffers as the step layer reads them. While warming up, a real
+ *  DE1 still reports the step the previous shot ended on, so those samples
+ *  have no step: none is running yet. Exported for testing. */
+export const liveStepSamples = (buffers: LiveShotBuffers): ShotSamples => ({
+  get n() {
+    return buffers.cursor;
+  },
+  t: (i) => buffers.tMs[i]! / 1000,
+  frame: (i) => (buffers.substates[i] === 'preparingForShot' ? undefined : buffers.profileFrame[i]),
+  pressure: (i) => buffers.pressure[i]!,
+  flow: (i) => buffers.flow[i]!,
+  weight: (i) => buffers.weight[i]!,
+  preparing: (i) => buffers.substates[i] === 'preparingForShot',
 });
 
-/**
- * Walks the profileFrame buffer and draws a vertical line + step-name
- * label at every step transition. Lines are bright enough to read against
- * the dark background; labels paint just to the right of each line, near
- * the top of the plot area. If no profile is provided, the lines still
- * draw — they're just unlabelled.
- *
- * Runs in the uPlot `draw` hook (which fires after axes/grid but before
- * the series strokes paint). Order matters: we want the labels readable
- * over the traces, so we paint with extra brightness and let the traces
- * sit on top of the *line* but not the *label* (achieved by drawing the
- * label background opaque).
- */
-export const drawStepBoundaries = (
-  u: uPlot,
-  buffers: LiveShotBuffers,
-  profile: ProfileSnapshot | null,
-): void => {
+/** The machine's latest target for a pump; undefined when it doesn't control
+ *  it (the DE1 sends 0) or there are no samples. Exported for testing. */
+export const liveRunTarget = (buffers: LiveShotBuffers, pump: 'pressure' | 'flow' | null | undefined): number | undefined => {
   const n = buffers.cursor;
-  if (n < 2) return;
-  const pf = buffers.profileFrame;
-  const tMs = buffers.tMs;
-  const ctx = u.ctx;
-  // Extend the boundary line well past the plot area on both ends so it
-  // visually reads as an intentional divider/border rather than a data
-  // trace barely poking through the bounds. The bottom extension reaches
-  // into the x-axis tick area — that anchors the boundary to the time
-  // axis, which reinforces "this is a divider, not a series".
-  const top = u.bbox.top - STEP_OVERSHOOT;
-  const bottom = u.bbox.top + u.bbox.height + STEP_OVERSHOOT;
-  const plotRight = u.bbox.left + u.bbox.width;
-  const dpr = window.devicePixelRatio || 1;
-  const fontPx = stepLabelFontPx(dpr);
-  // The step currently brewing is the active one (filled "selected pill"). Use
-  // the highest frame reached, not the latest sample's — so an end-of-shot
-  // reset toward idle (real hardware) can't steal the highlight onto step 0.
-  let activeFrame = pf[0]!;
-  for (let i = 1; i < n; i++) if (pf[i]! > activeFrame) activeFrame = pf[i]!;
-
-  ctx.save();
-  setStepLabelFont(ctx, fontPx);
-
-  for (let i = 1; i < n; i++) {
-    // Forward-only: only a step *advance* is a boundary; a backward jump is the
-    // end-of-shot reset toward idle, not a real step.
-    if (pf[i]! <= pf[i - 1]!) continue;
-
-    const xVal = tMs[i]! / 1000;
-    const xPos = Math.round(u.valToPos(xVal, X_SCALE, true)) + 0.5;
-
-    drawStepLine(ctx, xPos, top, bottom);
-
-    const stepName = profile?.steps?.[pf[i]!]?.name;
-    if (stepName) {
-      drawStepChip(ctx, xPos, top, plotRight, stepName, fontPx, dpr, pf[i] === activeFrame);
-    }
-  }
-
-  ctx.restore();
+  if (n < 1 || !pump) return undefined;
+  const tp = buffers.targetPressure[n - 1]!;
+  const tf = buffers.targetFlow[n - 1]!;
+  return pump === 'pressure' ? controlledTarget(tp, tf) : controlledTarget(tf, tp);
 };
+
+/**
+ * The step layer for the live buffers: works out the steps so far and what
+ * ended each finished one (cached — a finished step's end never changes), and
+ * lays them out for this draw. Null when the layer is off or there's no data.
+ */
+const createLiveStepLayer = (
+  buffers: LiveShotBuffers,
+  getProfile: () => ProfileSnapshot | null,
+  getRules: () => boolean,
+  getLanes: (u: uPlot) => { lanes?: Partial<Record<'pressure' | 'flow', Lane>>; tempY?: ((c: number) => number) | null },
+) => {
+  const samples = liveStepSamples(buffers);
+  let stepsFor: ProfileSnapshot | null | undefined;
+  let steps: LayerStep[] = [];
+  const ends = new Map<string, EndKind | null>();
+  let lastN = 0;
+  return (u: uPlot): StepLayer | null => {
+    const n = buffers.cursor;
+    if (n < lastN) ends.clear(); // a new shot
+    lastN = n;
+    if (n < 1) return null;
+    const profile = getProfile();
+    if (profile !== stepsFor) {
+      stepsFor = profile;
+      steps = layerSteps(profile?.steps);
+    }
+    const spans = stepSpans(samples);
+    const endKinds = spans.map((sp, k) => {
+      if (k === spans.length - 1) return null;
+      const key = `${sp.frame}@${sp.i0}`;
+      if (!ends.has(key)) ends.set(key, inferStepEnd(steps[sp.frame]?.rule ?? null, samples, sp));
+      return ends.get(key);
+    });
+    const prep = prepSpan(samples);
+    if (prep) {
+      spans.unshift(prep);
+      endKinds.unshift(null);
+    }
+    if (!spans.length) return null;
+    const last = spans.length - 1;
+    const rules = getRules();
+    const now = samples.t(n - 1);
+    const run = steps[spans[last]!.frame]?.rule;
+    const dpr = window.devicePixelRatio || 1;
+    const bb = u.bbox;
+    return layoutStepLayer({
+      spans,
+      steps,
+      ends: endKinds,
+      running: true,
+      active: last,
+      rules,
+      now,
+      aheadEnd: rules && run ? Math.min(spans[last]!.t0 + run.seconds, now + AHEAD_SEC) : undefined,
+      runTarget: liveRunTarget(buffers, run?.pump),
+      X: (t) => u.valToPos(t, X_SCALE, true) / dpr,
+      Y: (v) => u.valToPos(v, Y_SCALE, true) / dpr,
+      plot: {
+        left: bb.left / dpr,
+        top: bb.top / dpr,
+        right: (bb.left + bb.width) / dpr,
+        bottom: (bb.top + bb.height) / dpr,
+      },
+      measure: canvasMeasure(u.ctx),
+      ...getLanes(u),
+    });
+  };
+};
+
+/** Each lane's geometry on this chart (CSS px), for separate lanes. */
+const laneGeoms = (u: uPlot, showTemp: boolean): Partial<Record<'pressure' | 'flow' | 'temp', LaneGeom>> => {
+  const dpr = window.devicePixelRatio || 1;
+  const l = laneLayout(showTemp);
+  const left = u.bbox.left / dpr;
+  const right = (u.bbox.left + u.bbox.width) / dpr;
+  const geom = (scale: string, spec: LaneGeom['spec']): LaneGeom => ({
+    left, right, spec, Y: (v) => u.valToPos(v, scale, true) / dpr,
+  });
+  return {
+    pressure: geom(Y_SCALE, l.pressure),
+    flow: geom(YF_SCALE, l.flow),
+    ...(l.temp ? { temp: geom(YT_SCALE, l.temp) } : {}),
+  };
+};
+
+/** Step-layer lanes from the lane geometry. */
+const layerLanes = (g: Partial<Record<'pressure' | 'flow' | 'temp', LaneGeom>>): Partial<Record<'pressure' | 'flow', Lane>> => {
+  const out: Partial<Record<'pressure' | 'flow', Lane>> = {};
+  for (const k of ['pressure', 'flow'] as const) {
+    const lg = g[k];
+    if (lg) out[k] = { top: lg.Y(lg.spec.max), bottom: lg.Y(lg.spec.min), Y: lg.Y };
+  }
+  return out;
+};
+
+/** What a chart needs to know about its lanes and temperatures. */
+export interface ChartLook {
+  lanes: () => Lanes;
+  temperature: () => ShotTemperature;
+  showTemp: () => boolean;
+}
 
 const buildOptions = (
   width: number,
@@ -182,7 +278,20 @@ const buildOptions = (
   getProfile: () => ProfileSnapshot | null,
   smoothing: ChartSmoothing,
   getSteps: () => boolean,
+  getRules: () => boolean,
+  look: ChartLook,
 ): uPlot.Options => {
+  const separate = () => look.lanes() === 'separate';
+  const stepLayer = createLiveStepLayer(buffers, getProfile, getRules, (u) =>
+    separate()
+      ? { lanes: layerLanes(laneGeoms(u, look.showTemp())), tempY: look.showTemp() ? (c) => u.valToPos(c, YT_SCALE, true) / (window.devicePixelRatio || 1) : null }
+      : { tempY: (c) => u.valToPos(c, YT_SCALE, true) / (window.devicePixelRatio || 1) },
+  );
+  const ranges = () => scaleRanges(look.lanes(), look.showTemp());
+  // The axis labels for the ticks the last `splits` call returned.
+  let tickLabels = new Map<number, string>();
+  // Laid out once per draw (in drawAxes, under the traces), painted over them in `draw`.
+  let layer: StepLayer | null = null;
   // For 'spline' we replace the path builder on each solid series. uPlot
   // ships a built-in cubic-spline path that draws a smooth curve through
   // every sample. Targets stay linear regardless — they're piecewise-
@@ -199,12 +308,19 @@ const buildOptions = (
   // values are butt/miter, which is what 'linear' falls back to.
   const useRoundJoins = smoothing !== 'linear';
 
-  const solid = (stroke: string): uPlot.Series => ({
+  const solid = (stroke: string, scale: string): uPlot.Series => ({
     stroke,
     width: 2,
     points: { show: false },
-    scale: Y_SCALE,
+    scale,
     ...(solidPaths ? { paths: solidPaths } : {}),
+  });
+  const dashed = (stroke: string, scale: string): uPlot.Series => ({
+    stroke,
+    width: 1,
+    dash: [5, 4],
+    points: { show: false },
+    scale,
   });
 
   return {
@@ -218,16 +334,31 @@ const buildOptions = (
     // it stair-steps any slope subtler than ~1px per data point. Brew data
     // is mostly slopes; we trade flat-line crispness for diagonal smoothness.
     pxAlign: 0,
+    // Room above the plot for the step names band, when the step layer shows.
+    padding: [() => (getSteps() ? LAYER_PAD_TOP : 12), null, null, null],
     scales: {
-      [X_SCALE]: { time: false },
-      [Y_SCALE]: { range: [0, 12] },
+      // From 0; with the rules on, AHEAD_SEC of room past now, so the axis
+      // grows smoothly instead of re-stretching when a step starts.
+      [X_SCALE]: {
+        time: false,
+        range: (_u, _min, max) => [
+          0,
+          Math.max(1, (max ?? 0) + (getSteps() && getRules() ? AHEAD_SEC : 0)),
+        ],
+      },
+      [Y_SCALE]: { range: () => ranges().y },
+      [YF_SCALE]: { range: () => ranges().yf },
+      [YT_SCALE]: { range: () => ranges().yt },
     },
     axes: [
       {
         scale: X_SCALE,
         stroke: '#888',
-        grid: { stroke: '#2a2a2a', width: 1 },
+        // No vertical grid: the step dividers mark time, as in the picker.
+        grid: { show: false },
         ticks: { stroke: '#444', size: 4 },
+        // Tick numbers, then the step row and "shot stops at" under them.
+        size: () => (getSteps() ? LAYER_AXIS_SIZE : 50),
       },
       {
         scale: Y_SCALE,
@@ -235,6 +366,12 @@ const buildOptions = (
         grid: { stroke: '#2a2a2a', width: 1 },
         ticks: { stroke: '#444', size: 4 },
         size: 36,
+        splits: () => {
+          const ticks = axisTicks(look.lanes(), look.showTemp());
+          tickLabels = new Map(ticks.map((tk) => [tk.at, tk.label]));
+          return ticks.map((tk) => tk.at);
+        },
+        values: (_u, splits) => splits.map((s) => tickLabels.get(s) ?? String(s)),
       },
     ],
     hooks: {
@@ -246,42 +383,47 @@ const buildOptions = (
             },
           ]
         : undefined,
+      drawAxes: [
+        (u) => {
+          const dpr = window.devicePixelRatio || 1;
+          const lanes = separate() ? laneGeoms(u, look.showTemp()) : null;
+          if (lanes) paintLanes(u.ctx, lanes, dpr);
+          layer = getSteps() ? stepLayer(u) : null;
+          if (layer) paintStepLayer(u.ctx, layer.under, dpr);
+          // Separate lanes, coffee only: shade where the mix water fell short.
+          if (lanes?.temp && look.temperature() === 'coffee') {
+            const n = buffers.cursor;
+            paintShortfall(
+              u.ctx, u.data[0], u.data[9] as (number | null)[], u.data[10] as (number | null)[],
+              (i) => i < n && buffers.substates[i] === 'preparingForShot',
+              (x) => u.valToPos(x, X_SCALE, true) / dpr,
+              lanes.temp.Y,
+              dpr,
+            );
+          }
+        },
+      ],
       draw: [
         (u) => {
-          if (getSteps()) drawStepBoundaries(u, buffers, getProfile());
+          if (layer) paintStepLayer(u.ctx, layer.over, window.devicePixelRatio || 1);
         },
       ],
     },
     series: [
       {},
       // Solid traces.
-      solid(TRACE_COLOR.pressure),
-      solid(TRACE_COLOR.flow),
-      solid(TRACE_COLOR.weight),
-      solid(TRACE_COLOR.mixTemperature),
-      solid(TRACE_COLOR.weightFlow),
+      solid(TRACE_COLOR.pressure, Y_SCALE),
+      solid(TRACE_COLOR.flow, YF_SCALE),
+      solid(TRACE_COLOR.weight, Y_SCALE),
+      solid(TRACE_COLOR.mixTemperature, YT_SCALE),
+      solid(TRACE_COLOR.weightFlow, YF_SCALE),
       // Dashed targets — always linear (no spline). Step-defined paths.
-      {
-        stroke: TRACE_COLOR.pressure,
-        width: 1,
-        dash: [5, 4],
-        points: { show: false },
-        scale: Y_SCALE,
-      },
-      {
-        stroke: TRACE_COLOR.flow,
-        width: 1,
-        dash: [5, 4],
-        points: { show: false },
-        scale: Y_SCALE,
-      },
-      {
-        stroke: TRACE_COLOR.mixTemperature,
-        width: 1,
-        dash: [5, 4],
-        points: { show: false },
-        scale: Y_SCALE,
-      },
+      dashed(TRACE_COLOR.pressure, Y_SCALE),
+      dashed(TRACE_COLOR.flow, YF_SCALE),
+      dashed(TRACE_COLOR.mixTemperature, YT_SCALE),
+      // The mix pair, faded (shown with the `mix` temperature choice).
+      solid(MIX_FADED, YT_SCALE),
+      dashed(MIX_FADED, YT_SCALE),
     ],
   };
 };
@@ -289,14 +431,18 @@ const buildOptions = (
 export const LiveShotChart: Component<LiveShotChartProps> = (p) => {
   let container!: HTMLDivElement;
   let chart: uPlot | undefined;
+  const prefs = useUserPrefsOptional();
+  const look: ChartLook = {
+    lanes: () => prefs?.profileChart().lanes ?? DEFAULT_PROFILE_CHART.lanes,
+    temperature: () => prefs?.shotTemperature() ?? DEFAULT_SHOT_TEMPERATURE,
+    showTemp: () => (p.visibility?.() ?? DEFAULT_TRACE_VISIBILITY).temp,
+  };
 
   onMount(() => {
     const w = container.clientWidth || 600;
     const h = container.clientHeight || 320;
-    // Empty initial dataset — one X channel + eight Y series:
-    //   4 solid live + 1 solid weight-flow + 3 dashed targets
-    //   (mix-temp's solid trace shares with its target; weight has no target).
-    const empty: uPlot.AlignedData = [[], [], [], [], [], [], [], [], []];
+    // Empty initial dataset — one X channel + ten Y series (see SERIES_SCALE).
+    const empty = SERIES_SCALE.map(() => []) as unknown as uPlot.AlignedData;
     chart = new uPlot(
       buildOptions(
         w,
@@ -305,34 +451,41 @@ export const LiveShotChart: Component<LiveShotChartProps> = (p) => {
         () => p.profile?.() ?? null,
         p.smoothing ?? DEFAULT_CHART_SMOOTHING,
         () => p.visibility?.()?.steps ?? true,
+        () => p.rules?.() ?? true,
+        look,
       ),
       empty,
       container,
     );
 
     // Reactive visibility — flips are driven by legend clicks in the
-    // parent view. Effect fires once at mount (initial sync) and again on
-    // every toggle. Series indices match the order in `buildOptions.series`:
-    //   1 pressure · 2 flow · 3 weight · 4 mixTemp · 5 weightFlow
-    //   6 targetPressure · 7 targetFlow · 8 targetMixTemp
-    //
-    // Target traces follow their primary AND the master `targets` flag:
-    // hiding the primary takes its target with it (no use seeing a target
-    // line without the live value to compare it to), and the master
-    // switch hides all targets at once.
+    // parent view, and the temperature choice. Fires once at mount (initial
+    // sync) and again on every change. Target traces follow their primary AND
+    // the master `targets` flag (see resolveSeriesVisibility).
     createEffect(() => {
       const v = p.visibility?.() ?? DEFAULT_TRACE_VISIBILITY;
       const c = chart;
       if (!c) return;
-      const shown = resolveSeriesVisibility(v);
-      c.setSeries(1, { show: shown[1] });
-      c.setSeries(2, { show: shown[2] });
-      c.setSeries(3, { show: shown[3] });
-      c.setSeries(4, { show: shown[4] });
-      c.setSeries(5, { show: shown[5] });
-      c.setSeries(6, { show: shown[6] });
-      c.setSeries(7, { show: shown[7] });
-      c.setSeries(8, { show: shown[8] });
+      const shown = resolveSeriesVisibility(v, look.temperature());
+      for (let i = 1; i < SERIES_SCALE.length; i++) c.setSeries(i, { show: shown[i] });
+    });
+
+    // The step layer on/off and rules/simple change the plot's padding, the
+    // axis height and the time range: re-fit the chart (same size re-runs the
+    // layout) and recompute the scales. Skipped on the first run.
+    let first = true;
+    // Lanes, the temperature (its lane) and its choice re-fit the scales too.
+    createEffect(() => {
+      p.visibility?.()?.steps;
+      p.rules?.();
+      look.lanes();
+      look.showTemp();
+      look.temperature();
+      if (first) { first = false; return; }
+      const c = chart;
+      if (!c) return;
+      c.setSize({ width: c.width, height: c.height });
+      c.setData(c.data);
     });
 
     const ro = new ResizeObserver(([entry]) => {
@@ -356,18 +509,38 @@ export const LiveShotChart: Component<LiveShotChartProps> = (p) => {
     const n = p.frameCount();
     if (!chart || n === 0) return;
     const b = p.buffers;
+    const temp = temperatureSeries(
+      n,
+      sliceTemp(b.groupTemperature),
+      sliceTemp(b.targetGroupTemperature),
+      sliceTemp(b.mixTemperature),
+      sliceTemp(b.targetMixTemperature),
+    );
     chart.setData([
       sliceXSeconds(b.tMs, n),
       sliceArray(b.pressure, n, transform.pressure),
       sliceArray(b.flow, n, transform.flow),
       sliceArray(b.weight, n, transform.weight),
-      sliceArray(b.mixTemperature, n, transform.mixTemperature),
+      temp.coffee,
       sliceArray(b.weightFlow, n, transform.weightFlow),
-      sliceArray(b.targetPressure, n, transform.pressure),
-      sliceArray(b.targetFlow, n, transform.flow),
-      sliceArray(b.targetMixTemperature, n, transform.mixTemperature),
-    ]);
+      sliceTarget(b.targetPressure, b.targetFlow, n, transform.pressure),
+      sliceTarget(b.targetFlow, b.targetPressure, n, transform.flow),
+      temp.coffeeTarget,
+      temp.mix,
+      temp.mixTarget,
+    ] as uPlot.AlignedData);
   });
 
-  return <div ref={container} class="live-shot-chart" data-testid="live-shot-chart" />;
+  return (
+    <div class="shot-chart-wrap">
+      <div ref={container} class="live-shot-chart" data-testid="live-shot-chart" />
+      <Show when={p.onRulesChange && (p.visibility?.()?.steps ?? true)}>
+        <RulesToggle
+          rules={p.rules?.() ?? true}
+          onChange={(v) => p.onRulesChange?.(v)}
+          testId="live-shot-chart-rules-toggle"
+        />
+      </Show>
+    </div>
+  );
 };

@@ -25,10 +25,22 @@ import {
   DEFAULT_STEAM_MODE,
   DEFAULT_STEAM_PURGE_STRATEGY,
   DEFAULT_STEAM_TARGET_TEMP,
-  DEFAULT_TRACE_VISIBILITY,
-  DEFAULT_PROFILE_CHART_STEPS,
-  DEFAULT_PROFILE_CHART_STEP_NAMES,
+  DEFAULT_SHOT_TEMPERATURE,
+  SHOT_TEMPERATURES,
+  loadTraceVisibility,
   DEFAULT_PROFILE_CHART_STEPS_THUMBNAIL,
+  DEFAULT_PROFILE_STEP_LIST,
+  DEFAULT_PROFILE_CHART_RULES,
+  DEFAULT_SHOT_CHART_RULES,
+  PROFILE_STEP_LISTS,
+  sanitizeProfileChart,
+  sanitizeProfilePicker,
+  sanitizePickerMemory,
+  type PickerMemory,
+  type ProfilePickerOptions,
+  type ProfileChartOptions,
+  type ProfileStepList,
+  type ShotTemperature,
   DEFAULT_RECIPE_SORT_MODE,
   DEFAULT_WATER_UNIT,
   type AutoStopMode,
@@ -104,9 +116,14 @@ interface PersistedPrefs {
   waterUnit?: WaterUnit;
   waterWarnMm?: number;
   chartSmoothing?: ChartSmoothing;
-  traceVisibility?: TraceVisibility;
-  profileChartSteps?: boolean;
-  profileChartStepNames?: boolean;
+  traceVisibility?: Partial<TraceVisibility> & { mixTemp?: boolean };
+  shotTemperature?: ShotTemperature;
+  profileChart?: Partial<ProfileChartOptions>;
+  profileStepList?: ProfileStepList;
+  profilePicker?: Partial<ProfilePickerOptions>;
+  brewPickerMemory?: PickerMemory;
+  profileChartRules?: boolean;
+  shotChartRules?: boolean;
   profileChartStepsThumbnail?: boolean;
   recipeSortMode?: RecipeSortMode;
   showSteamFlowSlider?: boolean;
@@ -142,15 +159,36 @@ export interface UserPrefsContextValue {
   setRecipeSortMode: (m: RecipeSortMode) => void;
   /** Update a single trace flag without rebuilding the whole object inline. */
   setTraceVisible: (k: keyof TraceVisibility, v: boolean) => void;
-  /** Whether the full-size profile-preview chart draws its step boundaries
-   *  (dividers + times). Independent of the live-chart `steps` trace flag.
-   *  Default on. */
-  profileChartSteps: Accessor<boolean>;
-  setProfileChartSteps: (v: boolean) => void;
-  /** Whether the full-size profile-preview chart draws step-name chips. No
-   *  effect when `profileChartSteps` is off. Default on. */
-  profileChartStepNames: Accessor<boolean>;
-  setProfileChartStepNames: (v: boolean) => void;
+  /** Which temperatures the shot chart draws. See {@link ShotTemperature}. */
+  shotTemperature: Accessor<ShotTemperature>;
+  setShotTemperature: (v: ShotTemperature) => void;
+  /** How the full-size profile chart (profile picker) is drawn. See
+   *  {@link ProfileChartOptions}. */
+  profileChart: Accessor<ProfileChartOptions>;
+  /** Update a single profile-chart option. */
+  setProfileChartOption: <K extends keyof ProfileChartOptions>(
+    k: K,
+    v: ProfileChartOptions[K],
+  ) => void;
+  /** The profile picker list's settings, sort and grouping. See
+   *  {@link ProfilePickerOptions}. */
+  profilePicker: Accessor<ProfilePickerOptions>;
+  setProfilePickerOption: <K extends keyof ProfilePickerOptions>(
+    k: K,
+    v: ProfilePickerOptions[K],
+  ) => void;
+  /** The brew screen's profile picker filters and folds, kept between opens. */
+  brewPickerMemory: Accessor<PickerMemory>;
+  setBrewPickerMemory: (v: PickerMemory) => void;
+  /** Detail level of the step list under the profile picker's chart. */
+  profileStepList: Accessor<ProfileStepList>;
+  setProfileStepList: (v: ProfileStepList) => void;
+  /** Profile picker chart: rules shown (true) or the simple view (false). */
+  profileChartRules: Accessor<boolean>;
+  setProfileChartRules: (v: boolean) => void;
+  /** Shot chart (live + review): rules shown (true) or the simple view (false). */
+  shotChartRules: Accessor<boolean>;
+  setShotChartRules: (v: boolean) => void;
   /** Whether the compact brew-prep profile thumbnail draws step dividers.
    *  Default off — the thumbnail is glanceable and dividers add noise. */
   profileChartStepsThumbnail: Accessor<boolean>;
@@ -269,17 +307,39 @@ export const UserPrefsProvider: Component<UserPrefsProviderProps> = (p) => {
     initial.recipeSortMode ?? DEFAULT_RECIPE_SORT_MODE,
   );
   const [traceVisibility, setTraceVisibility] = createSignal<TraceVisibility>(
-    // Merge over the defaults so keys added after a user's prefs were saved
-    // (e.g. `steps`) take their default rather than reading as undefined/off.
-    { ...DEFAULT_TRACE_VISIBILITY, ...initial.traceVisibility },
+    // Over the defaults, so keys added after a user's prefs were saved (e.g.
+    // `steps`) take their default; an old `mixTemp` carries over to `temp`.
+    loadTraceVisibility(initial.traceVisibility),
   );
-  const [profileChartSteps, setProfileChartSteps] = createSignal<boolean>(
-    initial.profileChartSteps ?? DEFAULT_PROFILE_CHART_STEPS,
+  const [shotTemperature, setShotTemperature] = createSignal<ShotTemperature>(
+    SHOT_TEMPERATURES.includes(initial.shotTemperature as ShotTemperature)
+      ? (initial.shotTemperature as ShotTemperature)
+      : DEFAULT_SHOT_TEMPERATURE,
   );
-  const [profileChartStepNames, setProfileChartStepNames] =
-    createSignal<boolean>(
-      initial.profileChartStepNames ?? DEFAULT_PROFILE_CHART_STEP_NAMES,
-    );
+  const [profileChart, setProfileChart] = createSignal<ProfileChartOptions>(
+    sanitizeProfileChart(initial.profileChart),
+  );
+  const [profilePicker, setProfilePicker] = createSignal<ProfilePickerOptions>(
+    sanitizeProfilePicker(initial.profilePicker),
+  );
+  const [brewPickerMemory, setBrewPickerMemory] = createSignal<PickerMemory>(
+    sanitizePickerMemory(initial.brewPickerMemory),
+  );
+  const [profileStepList, setProfileStepList] = createSignal<ProfileStepList>(
+    PROFILE_STEP_LISTS.includes(initial.profileStepList as ProfileStepList)
+      ? (initial.profileStepList as ProfileStepList)
+      : DEFAULT_PROFILE_STEP_LIST,
+  );
+  const [profileChartRules, setProfileChartRules] = createSignal<boolean>(
+    typeof initial.profileChartRules === 'boolean'
+      ? initial.profileChartRules
+      : DEFAULT_PROFILE_CHART_RULES,
+  );
+  const [shotChartRules, setShotChartRules] = createSignal<boolean>(
+    typeof initial.shotChartRules === 'boolean'
+      ? initial.shotChartRules
+      : DEFAULT_SHOT_CHART_RULES,
+  );
   const [profileChartStepsThumbnail, setProfileChartStepsThumbnail] =
     createSignal<boolean>(
       initial.profileChartStepsThumbnail ??
@@ -337,6 +397,14 @@ export const UserPrefsProvider: Component<UserPrefsProviderProps> = (p) => {
 
   const setTraceVisible = (k: keyof TraceVisibility, v: boolean) =>
     setTraceVisibility({ ...traceVisibility(), [k]: v });
+  const setProfileChartOption = <K extends keyof ProfileChartOptions>(
+    k: K,
+    v: ProfileChartOptions[K],
+  ) => setProfileChart({ ...profileChart(), [k]: v });
+  const setProfilePickerOption = <K extends keyof ProfilePickerOptions>(
+    k: K,
+    v: ProfilePickerOptions[K],
+  ) => setProfilePicker({ ...profilePicker(), [k]: v });
 
   // Persist on any change. The first run is a no-op write of the same content
   // we just hydrated — harmless and avoids a special-case "skip first" guard.
@@ -346,8 +414,13 @@ export const UserPrefsProvider: Component<UserPrefsProviderProps> = (p) => {
       waterWarnMm: waterWarnMm(),
       chartSmoothing: chartSmoothing(),
       traceVisibility: traceVisibility(),
-      profileChartSteps: profileChartSteps(),
-      profileChartStepNames: profileChartStepNames(),
+      shotTemperature: shotTemperature(),
+      profileChart: profileChart(),
+      profileStepList: profileStepList(),
+      profilePicker: profilePicker(),
+      brewPickerMemory: brewPickerMemory(),
+      profileChartRules: profileChartRules(),
+      shotChartRules: shotChartRules(),
       profileChartStepsThumbnail: profileChartStepsThumbnail(),
       recipeSortMode: recipeSortMode(),
       showSteamFlowSlider: showSteamFlowSlider(),
@@ -519,10 +592,20 @@ export const UserPrefsProvider: Component<UserPrefsProviderProps> = (p) => {
     traceVisibility,
     setTraceVisibility,
     setTraceVisible,
-    profileChartSteps,
-    setProfileChartSteps,
-    profileChartStepNames,
-    setProfileChartStepNames,
+    shotTemperature,
+    setShotTemperature,
+    profileChart,
+    setProfileChartOption,
+    profilePicker,
+    setProfilePickerOption,
+    brewPickerMemory,
+    setBrewPickerMemory,
+    profileStepList,
+    setProfileStepList,
+    profileChartRules,
+    setProfileChartRules,
+    shotChartRules,
+    setShotChartRules,
     profileChartStepsThumbnail,
     setProfileChartStepsThumbnail,
     showSteamFlowSlider,
@@ -562,6 +645,12 @@ export const UserPrefsProvider: Component<UserPrefsProviderProps> = (p) => {
 
   return <Ctx.Provider value={value}>{p.children}</Ctx.Provider>;
 };
+
+/** The prefs, or undefined outside a <UserPrefsProvider> — for components
+ *  that also render without one (e.g. in tests) and fall back to defaults. */
+export function useUserPrefsOptional(): UserPrefsContextValue | undefined {
+  return useContext(Ctx);
+}
 
 export function useUserPrefs(): UserPrefsContextValue {
   const ctx = useContext(Ctx);

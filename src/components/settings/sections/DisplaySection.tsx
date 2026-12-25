@@ -1,6 +1,15 @@
 import { For, type Component } from 'solid-js';
 import { useUserPrefs } from '../../../UserPrefsContext';
-import type { ChartSmoothing, TraceVisibility, WaterUnit } from '../../../prefs';
+import type {
+  ChartSmoothing,
+  ProfileChartOptions,
+  PickerFilterKey,
+  ProfileStepList,
+  ShotTemperature,
+  TraceVisibility,
+  WaterUnit,
+} from '../../../prefs';
+import { PICKER_FILTER_KEYS } from '../../../prefs';
 
 const WATER_UNIT_OPTIONS: { value: WaterUnit; label: string }[] = [
   { value: 'mL', label: 'mL' },
@@ -19,9 +28,47 @@ const TRACE_OPTIONS: { key: keyof TraceVisibility; label: string }[] = [
   { key: 'flow', label: 'Flow' },
   { key: 'weightFlow', label: 'Weight flow' },
   { key: 'weight', label: 'Weight' },
-  { key: 'mixTemp', label: 'Mix temp' },
+  { key: 'temp', label: 'Temperature' },
   { key: 'targets', label: 'Targets' },
   { key: 'steps', label: 'Step boundaries' },
+];
+
+type ChoiceKey = Exclude<keyof ProfileChartOptions, 'timeRow' | 'rulesRow' | 'lanes'>;
+
+/** Profile-chart choices, in display order (default first, as in
+ *  `PROFILE_CHART_CHOICES`). */
+const PROFILE_CHART_FIELDS: {
+  key: ChoiceKey;
+  label: string;
+  options: { value: string; label: string }[];
+}[] = [
+  { key: 'width', label: 'Column width', options: [{ value: 'compressed', label: 'Compressed' }, { value: 'time', label: 'True time' }] },
+  { key: 'repeat', label: 'Same exit, limit or target on following steps', options: [{ value: 'once', label: 'Print once' }, { value: 'each', label: 'Every step' }, { value: 'none', label: 'None' }] },
+  { key: 'exits', label: 'Exit rules', options: [{ value: 'zones', label: 'Zones' }, { value: 'lines', label: 'Dashed lines' }, { value: 'off', label: 'Off' }] },
+  { key: 'limits', label: 'Limits', options: [{ value: 'hatch', label: 'Hatched cap' }, { value: 'dotted', label: 'Dotted line' }, { value: 'off', label: 'Off' }] },
+  { key: 'temperature', label: 'Temperature', options: [{ value: 'line', label: 'Line' }, { value: 'row', label: 'Number row' }, { value: 'off', label: 'Off' }] },
+  { key: 'axis', label: 'Axis', options: [{ value: 'grid', label: 'Grid and scale' }, { value: 'minimal', label: 'Minimal, values on lines' }] },
+];
+
+const LANE_OPTIONS: { value: ProfileChartOptions['lanes']; label: string }[] = [
+  { value: 'shared', label: 'Shared lane' },
+  { value: 'separate', label: 'Separate lanes' },
+];
+
+const SHOT_TEMPERATURE_OPTIONS: { value: ShotTemperature; label: string }[] = [
+  { value: 'coffee', label: 'Coffee' },
+  { value: 'mix', label: 'Coffee and mix' },
+];
+
+const PROFILE_CHART_ROWS: { key: 'timeRow' | 'rulesRow'; label: string }[] = [
+  { key: 'timeRow', label: 'Max time row' },
+  { key: 'rulesRow', label: 'Weight and volume row' },
+];
+
+const STEP_LIST_OPTIONS: { value: ProfileStepList; label: string }[] = [
+  { value: 'name', label: 'Name and time' },
+  { value: 'rules', label: 'With rules' },
+  { value: 'full', label: 'Full detail' },
 ];
 
 /**
@@ -29,6 +76,46 @@ const TRACE_OPTIONS: { key: keyof TraceVisibility; label: string }[] = [
  * water-level unit (numeric formatting), chart smoothing (line style), and
  * default trace visibility (which series start on). All auto-save.
  */
+/** The profile picker's filter buttons, each on or off (bar order); only the
+ *  filters PICKER_FILTER_KEYS allows (no Brewed while shot counts are off). */
+const PICKER_FILTERS: { key: PickerFilterKey; label: string; hint: string }[] = (
+  [
+  { key: 'type', label: 'Type', hint: 'espresso, pour-over, cleaning…' },
+  { key: 'author', label: 'Creator', hint: 'who made the profile' },
+  { key: 'source', label: 'Source', hint: 'yours, bundled, community packs' },
+  { key: 'brewed', label: 'Brewed', hint: 'last 30 days, before that, never' },
+  { key: 'style', label: 'Style', hint: 'pressure, flow or mixed' },
+  { key: 'scale', label: 'Scale', hint: 'needs a scale, works without' },
+  ] as { key: PickerFilterKey; label: string; hint: string }[]
+).filter((f) => PICKER_FILTER_KEYS.includes(f.key));
+
+/** The profile picker's other settings: each a pair of radio choices. */
+const PICKER_FIELDS: {
+  key: 'hideUtility' | 'thumbnails';
+  label: string;
+  options: { value: string; label: string }[];
+  help: string;
+}[] = [
+  {
+    key: 'hideUtility',
+    label: 'Calibration and cleaning profiles',
+    options: [
+      { value: 'true', label: 'Hide' },
+      { value: 'false', label: 'Show' },
+    ],
+    help: 'Hidden, they leave the list (and the Type filter) when you choose a profile for a shot or a recipe. The Library always lists every profile.',
+  },
+  {
+    key: 'thumbnails',
+    label: 'Thumbnails',
+    options: [
+      { value: 'true', label: 'Show' },
+      { value: 'false', label: 'Hide' },
+    ],
+    help: 'A small curve of each profile in the list. Hidden, the list is narrower and the profile gets more room.',
+  },
+];
+
 export const DisplaySection: Component = () => {
   const prefs = useUserPrefs();
 
@@ -57,6 +144,31 @@ export const DisplaySection: Component = () => {
       <section class="settings-section" aria-labelledby="display-chart-heading">
         <h2 id="display-chart-heading">Chart</h2>
 
+        <div class="settings-field settings-field--stack">
+          <span class="settings-field__label">Lanes</span>
+          <div class="settings-radio-row" role="radiogroup" aria-label="Lanes">
+            <For each={LANE_OPTIONS}>
+              {(opt) => (
+                <label class="settings-radio">
+                  <input
+                    type="radio"
+                    name="chart-lanes"
+                    value={opt.value}
+                    data-testid={`pref-chart-lanes-${opt.value}`}
+                    checked={prefs.profileChart().lanes === opt.value}
+                    onChange={() => prefs.setProfileChartOption('lanes', opt.value)}
+                  />
+                  <span>{opt.label}</span>
+                </label>
+              )}
+            </For>
+          </div>
+          <p class="settings-help">
+            Pressure, flow and temperature on one scale, or in a lane each. For
+            the shot chart and the profile chart.
+          </p>
+        </div>
+
         <div
           class="settings-subsection"
           aria-labelledby="display-shotchart-heading"
@@ -83,6 +195,31 @@ export const DisplaySection: Component = () => {
                 )}
               </For>
             </div>
+          </div>
+
+          <div class="settings-field settings-field--stack">
+            <span class="settings-field__label">Temperature</span>
+            <div class="settings-radio-row" role="radiogroup" aria-label="Temperature">
+              <For each={SHOT_TEMPERATURE_OPTIONS}>
+                {(opt) => (
+                  <label class="settings-radio">
+                    <input
+                      type="radio"
+                      name="shot-temperature"
+                      value={opt.value}
+                      data-testid={`pref-shot-temperature-${opt.value}`}
+                      checked={prefs.shotTemperature() === opt.value}
+                      onChange={() => prefs.setShotTemperature(opt.value)}
+                    />
+                    <span>{opt.label}</span>
+                  </label>
+                )}
+              </For>
+            </div>
+            <p class="settings-help">
+              Coffee: the profile's temperature and what the coffee got. Coffee
+              and mix adds the machine's mix target and mix water, faded.
+            </p>
           </div>
 
           <div class="settings-field settings-field--stack">
@@ -114,31 +251,73 @@ export const DisplaySection: Component = () => {
             Profile chart
           </h3>
 
+          <For each={PROFILE_CHART_FIELDS}>
+            {(field) => (
+              <div class="settings-field settings-field--stack">
+                <span class="settings-field__label">{field.label}</span>
+                <div class="settings-radio-row" role="radiogroup" aria-label={field.label}>
+                  <For each={field.options}>
+                    {(opt) => (
+                      <label class="settings-radio">
+                        <input
+                          type="radio"
+                          name={`profile-chart-${field.key}`}
+                          value={opt.value}
+                          checked={prefs.profileChart()[field.key] === opt.value}
+                          onChange={() =>
+                            prefs.setProfileChartOption(
+                              field.key,
+                              opt.value as ProfileChartOptions[typeof field.key],
+                            )
+                          }
+                        />
+                        <span>{opt.label}</span>
+                      </label>
+                    )}
+                  </For>
+                </div>
+              </div>
+            )}
+          </For>
+
           <div class="settings-field settings-field--stack">
-            <span class="settings-field__label">Full-size preview</span>
-            <label class="settings-checkbox">
-              <input
-                type="checkbox"
-                data-testid="pref-profile-chart-steps"
-                checked={prefs.profileChartSteps()}
-                onChange={(e) =>
-                  prefs.setProfileChartSteps(e.currentTarget.checked)
-                }
-              />
-              <span>Show step boundaries</span>
-            </label>
-            <label class="settings-checkbox">
-              <input
-                type="checkbox"
-                data-testid="pref-profile-chart-step-names"
-                checked={prefs.profileChartStepNames()}
-                disabled={!prefs.profileChartSteps()}
-                onChange={(e) =>
-                  prefs.setProfileChartStepNames(e.currentTarget.checked)
-                }
-              />
-              <span>Show step names</span>
-            </label>
+            <span class="settings-field__label">Rows under the chart</span>
+            <div class="settings-checkbox-grid">
+              <For each={PROFILE_CHART_ROWS}>
+                {(row) => (
+                  <label class="settings-checkbox">
+                    <input
+                      type="checkbox"
+                      checked={prefs.profileChart()[row.key]}
+                      onChange={(e) =>
+                        prefs.setProfileChartOption(row.key, e.currentTarget.checked)
+                      }
+                    />
+                    <span>{row.label}</span>
+                  </label>
+                )}
+              </For>
+            </div>
+          </div>
+
+          <div class="settings-field settings-field--stack">
+            <span class="settings-field__label">Step list</span>
+            <div class="settings-radio-row" role="radiogroup" aria-label="Step list">
+              <For each={STEP_LIST_OPTIONS}>
+                {(opt) => (
+                  <label class="settings-radio">
+                    <input
+                      type="radio"
+                      name="profile-step-list"
+                      value={opt.value}
+                      checked={prefs.profileStepList() === opt.value}
+                      onChange={() => prefs.setProfileStepList(opt.value)}
+                    />
+                    <span>{opt.label}</span>
+                  </label>
+                )}
+              </For>
+            </div>
           </div>
 
           <div class="settings-field settings-field--stack">
@@ -156,6 +335,66 @@ export const DisplaySection: Component = () => {
             </label>
           </div>
         </div>
+      </section>
+
+      <section class="settings-section" aria-labelledby="display-picker-heading">
+        <h2 id="display-picker-heading">Profile picker</h2>
+        <div class="settings-field settings-field--stack" role="group" aria-labelledby="display-picker-filters">
+          <span class="settings-field__label" id="display-picker-filters">Filters</span>
+          <For each={PICKER_FILTERS}>
+            {(f) => (
+              <label class="settings-checkbox">
+                <input
+                  type="checkbox"
+                  data-testid={`pref-picker-filter-${f.key}`}
+                  checked={prefs.profilePicker().filters.includes(f.key)}
+                  onChange={(e) => {
+                    const on = e.currentTarget.checked;
+                    const now = prefs.profilePicker().filters;
+                    prefs.setProfilePickerOption(
+                      'filters',
+                      PICKER_FILTER_KEYS.filter((k) => (k === f.key ? on : now.includes(k))),
+                    );
+                  }}
+                />
+                <span>
+                  {f.label} <span class="settings-checkbox__hint">— {f.hint}</span>
+                </span>
+              </label>
+            )}
+          </For>
+          <p class="settings-help">The filter buttons above the profile list. A hidden filter stops filtering.</p>
+        </div>
+        <For each={PICKER_FIELDS}>
+          {(f) => (
+            <div class="settings-field settings-field--stack">
+              <span class="settings-field__label">{f.label}</span>
+              <div class="settings-radio-row" role="radiogroup" aria-label={f.label}>
+                <For each={f.options}>
+                  {(opt) => (
+                    <label class="settings-radio">
+                      <input
+                        type="radio"
+                        name={`picker-${f.key}`}
+                        value={opt.value}
+                        data-testid={`pref-picker-${f.key}-${opt.value}`}
+                        checked={String(prefs.profilePicker()[f.key]) === opt.value}
+                        onChange={() =>
+                          prefs.setProfilePickerOption(
+                            f.key,
+                            opt.value === 'true',
+                          )
+                        }
+                      />
+                      <span>{opt.label}</span>
+                    </label>
+                  )}
+                </For>
+              </div>
+              <p class="settings-help">{f.help}</p>
+            </div>
+          )}
+        </For>
       </section>
 
       <section class="settings-section" aria-labelledby="display-liveop-heading">

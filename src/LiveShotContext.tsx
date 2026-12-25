@@ -477,6 +477,8 @@ export const LiveShotProvider: Component<LiveShotProviderProps> = (p) => {
         targetPressure: snap.targetPressure,
         targetFlow: snap.targetFlow,
         targetMixTemperature: snap.targetMixTemperature,
+        groupTemperature: snap.groupTemperature,
+        targetGroupTemperature: snap.targetGroupTemperature,
         machineTimestamp: snap.timestamp,
         substate: snap.state.substate,
         profileFrame: snap.profileFrame,

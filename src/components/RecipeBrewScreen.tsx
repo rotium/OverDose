@@ -1634,11 +1634,13 @@ const BrewPrep: Component<{
           open={profileDialogOpen()}
           onClose={() => setProfileDialogOpen(false)}
           title="Choose a profile"
-          description="Overrides the profile for this shot only."
           testId="prep-card-profile-dialog"
           maxWidthPx={1100}
+          headless
         >
           <ProfilePicker
+            purpose="shot"
+            rememberFilters
             selectedId={p.draft()?.profileId}
             onSelect={handleProfileSelect}
             onCancel={() => setProfileDialogOpen(false)}
