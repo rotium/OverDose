@@ -3901,6 +3901,10 @@ html {
 /* ─── Recipe brew screen ──────────────────────────────────────────── */
 
 .brew-screen {
+  position: relative; /* containing block for the Recipe changes drawer */
+  /* The drawer slides in from outside; focusing a field in it mid-slide must
+     not scroll the screen sideways (`hidden` would still allow that). */
+  overflow: clip;
   display: flex;
   flex-direction: column;
   height: var(--app-height);
@@ -5215,6 +5219,85 @@ html {
   .post-brew__save {
     transition: none;
   }
+}
+
+/* Result screen → "Recipe changes" drawer. Always in the header (greyed when
+   there is nothing to keep), on the side the drawer slides in from. */
+.recipe-changes-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.55rem;
+}
+.recipe-changes-btn__count {
+  min-width: 1.35rem;
+  padding: 0.1rem 0.35rem;
+  border-radius: 999px;
+  background: var(--warn-fg);
+  color: #111;
+  font-size: 0.8rem;
+  font-weight: 700;
+  text-align: center;
+}
+.recipe-changes-btn__chevron {
+  color: var(--muted);
+  font-size: 1.2rem;
+  line-height: 1;
+}
+
+/* A side sheet with pinned actions: the content scrolls, the bar doesn't. */
+.side-sheet--with-actions {
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+.side-sheet__scroll {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow: auto;
+}
+.side-sheet__actions {
+  flex: none;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.75rem;
+  padding: 0.75rem 1.25rem;
+  border-top: 1px solid var(--border-strong);
+}
+.side-sheet__actions > .btn,
+.side-sheet__actions > input {
+  flex: 1 1 0;
+  min-width: 0;
+}
+.side-sheet__actions > .btn {
+  padding: 0.6rem 1.25rem;
+  border-radius: 8px;
+  font-weight: 600;
+}
+.side-sheet__error {
+  flex: 1 0 100%;
+  margin: 0;
+  color: var(--bad-fg);
+  font-size: 0.9rem;
+}
+
+/* A recipe value that differs from the saved recipe. */
+.recipe-editor__was {
+  margin-right: 0.6rem;
+  color: var(--warn-fg);
+  font-size: 0.85rem;
+  font-weight: 400;
+}
+.recipe-editor__subfield-label .recipe-editor__was,
+.settings-section h3 .recipe-editor__was {
+  margin-left: 0.6rem;
+  letter-spacing: normal;
+  text-transform: none;
+}
+.recipe-editor__field--changed .recipe-editor__field-label {
+  color: var(--fg);
+}
+.recipe-editor__field--changed .numfield__box {
+  border-color: var(--warn-fg);
 }
 
 .btn--primary {

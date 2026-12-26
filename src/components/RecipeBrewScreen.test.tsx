@@ -2157,6 +2157,66 @@ describe('RecipeBrewScreen — hot water prep', () => {
     expect(screen.getByTestId('vessel-v-mug')).toHaveAttribute('data-selected', 'true');
   });
 
+  it('uses the recipe settings for a water step that comes after the brew', async () => {
+    waterSetup({
+      routines: [
+        {
+          id: 'rt-w',
+          name: 'Americano',
+          steps: [
+            routineStep('brew', {}, 'step-brew'),
+            routineStep('water', {}, 'step-water'),
+          ],
+        },
+      ],
+      recipes: [
+        {
+          id: 'rec-1',
+          name: 'Americano',
+          routineId: 'rt-w',
+          overrides: { 'step-water': { vesselId: 'v-mug', volumeMl: 280, tempC: 85 } },
+        },
+      ],
+    });
+    fireEvent.click(await screen.findByTestId('step-bar-button-1'));
+    const vol = (await screen.findByTestId('water-param-volume')) as HTMLInputElement;
+    expect(vol.value).toBe('280');
+    expect((screen.getByTestId('water-param-temp') as HTMLInputElement).value).toBe('85');
+    expect(screen.getByTestId('vessel-v-mug')).toHaveAttribute('data-selected', 'true');
+  });
+
+  it('keeps two water steps apart', async () => {
+    waterSetup({
+      routines: [
+        {
+          id: 'rt-w',
+          name: 'Warm and dilute',
+          steps: [
+            routineStep('water', {}, 's-warm'),
+            routineStep('water', {}, 's-dilute'),
+          ],
+        },
+      ],
+      recipes: [
+        {
+          id: 'rec-1',
+          name: 'Long',
+          routineId: 'rt-w',
+          overrides: {
+            's-warm': { vesselId: 'v-cup', volumeMl: 80, tempC: 95 },
+            's-dilute': { vesselId: 'v-mug', volumeMl: 200, tempC: 85 },
+          },
+        },
+      ],
+    });
+    const field = (id: string) => screen.getByTestId(id) as HTMLInputElement;
+    await screen.findByTestId('water-param-volume');
+    expect(field('water-param-volume').value).toBe('80');
+    fireEvent.click(screen.getByTestId('step-bar-button-1'));
+    await waitFor(() => expect(field('water-param-volume').value).toBe('200'));
+    expect(field('water-param-temp').value).toBe('85');
+  });
+
   it('picking a vessel seeds the pour to its capacity', async () => {
     waterSetup();
     fireEvent.click(await screen.findByTestId('vessel-v-mug'));
@@ -2301,5 +2361,201 @@ describe('RecipeBrewScreen — hot water prep', () => {
     expect(await screen.findByTestId('water-prep-empty')).toHaveTextContent(
       /Library → Hot Water/,
     );
+  });
+});
+
+describe('RecipeBrewScreen — recipe changes', () => {
+  const PROFILE = {
+    id: 'p1',
+    profile: { title: 'House', target_volume: 40, steps: [] },
+    isDefault: false,
+  } as unknown as ProfileRecord;
+  const latte = (over: Partial<Recipe> = {}): Recipe => ({
+    id: 'rec-1',
+    name: 'Latte',
+    routineId: 'rt',
+    profileId: 'p1',
+    doseGrams: 18,
+    grinderSetting: 12,
+    overrides: {},
+    ...over,
+  });
+  const other: Recipe = { id: 'rec-2', name: 'Other', routineId: 'rt', overrides: {} };
+
+  const setup = (over: Partial<Parameters<typeof renderScreen>[0]> = {}) =>
+    renderScreen({
+      routines: [
+        { id: 'rt', name: 'Espresso', steps: [routineStep('brew', {}, 's-brew')] },
+      ],
+      recipes: [latte(), other],
+      loadProfileById: () => Promise.resolve(PROFILE),
+      fetchLatestShot: () =>
+        Promise.resolve({
+          id: 'shot',
+          timestamp: '2026-05-27T08:00:10.000Z',
+          workflow: { name: 'Latte', context: { targetDoseWeight: 18.5 } },
+        } as GatewayShotSummary),
+      ...over,
+    });
+
+  const input = (id: string) => screen.getByTestId(id) as HTMLInputElement;
+  const type = (id: string, value: string) => {
+    fireEvent.input(input(id), { target: { value } });
+    fireEvent.blur(input(id));
+  };
+  const brew = async (env: ReturnType<typeof renderScreen>) => {
+    fireEvent.click(await screen.findByTestId('prep-card-start'));
+    env.setMachineSnap(snapshotWithState('espresso'));
+    env.setMachineSnap(snapshotWithState('idle'));
+    await screen.findByTestId('post-brew-view');
+  };
+  const brewWithDose = async (env: ReturnType<typeof renderScreen>, dose = '18.5') => {
+    await screen.findByTestId('prep-card-dose-input');
+    type('prep-card-dose-input', dose);
+    await brew(env);
+  };
+  const button = () => screen.getByTestId('recipe-changes-button');
+  const openDrawer = async () => {
+    fireEvent.click(button());
+    await screen.findByTestId('recipe-dose-input');
+  };
+
+  it('is disabled when nothing changed, even with a volume from the profile', async () => {
+    const env = setup();
+    // Prep fills the blank target volume from the profile by itself.
+    await waitFor(() =>
+      expect(input('prep-card-target-volume-input').value).toBe('40'),
+    );
+    await brew(env);
+    expect(button()).toBeDisabled();
+  });
+
+  it('updates the recipe with what was brewed', async () => {
+    const env = setup();
+    await brewWithDose(env);
+    expect(screen.getByTestId('recipe-changes-count')).toHaveTextContent('1');
+    await openDrawer();
+    expect(input('recipe-dose-input').value).toBe('18.5');
+    expect(screen.getByTestId('recipe-was-doseGrams')).toHaveTextContent('was 18');
+    // Only the brew values, not the Library's management sections.
+    expect(screen.queryByTestId('delete-recipe-button')).not.toBeInTheDocument();
+    expect(screen.queryByTestId('recipe-name-input')).not.toBeInTheDocument();
+
+    fireEvent.click(screen.getByTestId('recipe-changes-update'));
+    await waitFor(() => expect(button()).toBeDisabled());
+    const saved = await env.repos.recipes.get('rec-1');
+    expect(saved).toMatchObject({ name: 'Latte', doseGrams: 18.5, grinderSetting: 12 });
+    expect(saved!.targetVolumeMl).toBeUndefined();
+    await waitFor(() =>
+      expect(screen.queryByTestId('recipe-changes-drawer')).not.toBeInTheDocument(),
+    );
+  });
+
+  it('stores nothing when the drawer is closed', async () => {
+    const env = setup();
+    await brewWithDose(env);
+    await openDrawer();
+    type('recipe-dose-input', '19');
+    fireEvent.click(screen.getByTestId('recipe-changes-close'));
+    await waitFor(() =>
+      expect(screen.queryByTestId('recipe-changes-drawer')).not.toBeInTheDocument(),
+    );
+    expect((await env.repos.recipes.get('rec-1'))!.doseGrams).toBe(18);
+    expect(button()).toBeEnabled();
+  });
+
+  it('brews again with a value adjusted in the drawer', async () => {
+    const env = setup();
+    await brewWithDose(env);
+    await openDrawer();
+    type('recipe-dose-input', '18.3');
+    fireEvent.click(screen.getByTestId('recipe-changes-update'));
+    await waitFor(() => expect(button()).toBeDisabled());
+    fireEvent.click(screen.getByTestId('post-brew-brew-again'));
+    await screen.findByTestId('prep-card-dose-input');
+    expect(input('prep-card-dose-input').value).toBe('18.3');
+  });
+
+  it('saves a named copy next to the original and carries on with it', async () => {
+    const env = setup();
+    await brewWithDose(env);
+    await openDrawer();
+    fireEvent.click(screen.getByTestId('recipe-changes-save-as-new'));
+    const name = (await screen.findByTestId('recipe-changes-name')) as HTMLInputElement;
+    expect(name.value).toBe('Latte 2');
+    fireEvent.input(name, { target: { value: '  ' } });
+    expect(screen.getByTestId('recipe-changes-create')).toBeDisabled();
+    fireEvent.input(name, { target: { value: 'Strong Latte' } });
+    fireEvent.click(screen.getByTestId('recipe-changes-create'));
+
+    await waitFor(() =>
+      expect(screen.getByTestId('brew-recipe-name')).toHaveTextContent('Strong Latte'),
+    );
+    const all = await env.repos.recipes.list();
+    expect(all.map((r) => r.name)).toEqual(['Latte', 'Strong Latte', 'Other']);
+    expect(all.map((r) => r.doseGrams)).toEqual([18, 18.5, undefined]);
+    expect(button()).toBeDisabled();
+  });
+
+  it('says so when the recipe is gone', async () => {
+    const env = setup();
+    await brewWithDose(env);
+    await openDrawer();
+    await env.repos.recipes.delete('rec-1');
+    fireEvent.click(screen.getByTestId('recipe-changes-update'));
+    expect(await screen.findByRole('alert')).toHaveTextContent(/Couldn’t save/);
+  });
+
+  it('keeps shot corrections out of the recipe', async () => {
+    const env = setup();
+    await brew(env);
+    await screen.findByTestId('post-brew-dose-input');
+    type('post-brew-dose-input', '18.2');
+    expect(button()).toBeDisabled();
+  });
+
+  it('counts hot water changes against the step they were made on', async () => {
+    const env = setup({
+      routines: [
+        {
+          id: 'rt',
+          name: 'Americano',
+          steps: [
+            routineStep('water', {}, 's-water'),
+            routineStep('brew', {}, 's-brew'),
+          ],
+        },
+      ],
+      recipes: [latte({ overrides: { 's-water': { vesselId: 'v-mug', volumeMl: 200 } } })],
+      loadVessels: () =>
+        Promise.resolve([{ id: 'v-mug', name: 'Mug', capacityMl: 300, flow: 4 }]),
+    });
+    await screen.findByTestId('water-param-volume');
+    type('water-param-volume', '220');
+    fireEvent.click(screen.getByTestId('step-bar-button-1'));
+    await brew(env);
+    expect(screen.getByTestId('recipe-changes-count')).toHaveTextContent('1');
+    await openDrawer();
+    fireEvent.click(screen.getByTestId('recipe-changes-update'));
+    await waitFor(() => expect(button()).toBeDisabled());
+    expect((await env.repos.recipes.get('rec-1'))!.overrides['s-water']).toEqual({
+      vesselId: 'v-mug',
+      volumeMl: 220,
+    });
+  });
+
+  it('has no button for an ad-hoc Explore brew', async () => {
+    const env = setup({
+      bundleOverride: {
+        recipe: latte({ id: 'explore-brew', name: '' }),
+        routine: {
+          id: 'x',
+          name: 'Brew',
+          steps: [routineStep('brew', {}, 's-brew')],
+        },
+      },
+    });
+    await brew(env);
+    expect(screen.queryByTestId('recipe-changes-button')).not.toBeInTheDocument();
   });
 });

@@ -29,6 +29,7 @@ import { PickerDialog } from '../../../PickerDialog';
 import { ProfilePicker } from './ProfilePicker';
 import { BeanPicker } from './BeanPicker';
 import { api, type Bean, type ProfileRecord } from '../../../../api';
+import { recipeChanges, type RecipeChangeKey } from '../../../../recipeChanges';
 
 export interface RecipeEditorProps {
   recipeId: string;
@@ -50,6 +51,14 @@ export interface RecipeEditorProps {
   /** Single-bean fetcher for the collapsed "selected bean" row. Returns null
    *  when the id no longer resolves (deleted / gateway offline). */
   loadBeanById?: (id: string) => Promise<Bean | null>;
+  /** Edit a draft instead of the stored recipe (the result screen's "Recipe
+   *  changes" drawer). Edits go to `onChange` and nothing is saved here; only
+   *  the brew values show, with those that differ from `original` marked. */
+  draft?: {
+    original: Recipe;
+    value: Accessor<Recipe>;
+    onChange: (next: Recipe) => void;
+  };
 }
 
 /**
@@ -73,10 +82,27 @@ export interface RecipeEditorProps {
  */
 export const RecipeEditor: Component<RecipeEditorProps> = (p) => {
   const repos = useRepositories();
-  const [recipe, { refetch: refetchRecipe }] = createResource(
-    () => p.recipeId,
+  const [stored, { refetch: refetchRecipe }] = createResource(
+    () => (p.draft ? null : p.recipeId),
     (id) => repos.recipes.get(id),
   );
+  const recipe = (): Recipe | null | undefined =>
+    p.draft ? p.draft.value() : stored();
+
+  // Draft mode: which fields differ from the recipe, and the "was …" mark.
+  const changes = createMemo<Set<RecipeChangeKey>>(() =>
+    p.draft ? recipeChanges(p.draft.original, p.draft.value()) : new Set(),
+  );
+  const was = (key: RecipeChangeKey, value: () => string | number | undefined) => (
+    <Show when={changes().has(key)}>
+      <span class="recipe-editor__was" data-testid={`recipe-was-${key}`}>
+        was {value() ?? 'blank'}
+      </span>
+    </Show>
+  );
+  const fieldClass = (key: RecipeChangeKey) => ({
+    'recipe-editor__field--changed': changes().has(key),
+  });
   // Pulls the full list (incl. hidden) so a recipe that points at a hidden
   // detach-clone can still resolve its parent's name + step sequence in
   // the header. The picker below filters visible ones for user selection.
@@ -146,6 +172,24 @@ export const RecipeEditor: Component<RecipeEditorProps> = (p) => {
     (id) => loadBeanById(id),
   );
 
+  // Draft mode only: names for the "was …" marks on the profile and bean.
+  const [originalProfile] = createResource<ProfileRecord | null, string>(
+    () => (changes().has('profileId') ? p.draft?.original.profileId : undefined),
+    (id) => loadProfileById(id),
+  );
+  const [originalBean] = createResource<Bean | null, string>(
+    () => (changes().has('beanId') ? p.draft?.original.beanId : undefined),
+    (id) => loadBeanById(id),
+  );
+  const originalProfileName = (): string | undefined =>
+    p.draft?.original.profileId === undefined
+      ? undefined
+      : originalProfile()?.profile.title?.trim() || '…';
+  const originalBeanName = (): string | undefined =>
+    p.draft?.original.beanId === undefined
+      ? undefined
+      : (originalBean()?.name ?? '…');
+
   const handleBeanSelect = (beanId: string) => {
     const r = recipe();
     if (!r) return;
@@ -161,6 +205,10 @@ export const RecipeEditor: Component<RecipeEditorProps> = (p) => {
   };
 
   const saveRecipe = async (next: Recipe) => {
+    if (p.draft) {
+      p.draft.onChange(next);
+      return;
+    }
     await repos.recipes.update(next);
     refetchRecipe();
   };
@@ -204,7 +252,9 @@ export const RecipeEditor: Component<RecipeEditorProps> = (p) => {
   let waterWrites: Promise<void> = Promise.resolve();
   const patchWater = (stepId: string, patch: Partial<WaterConfig>): Promise<void> => {
     waterWrites = waterWrites.then(async () => {
-      const cur = await repos.recipes.get(p.recipeId);
+      const cur = p.draft
+        ? p.draft.value()
+        : await repos.recipes.get(p.recipeId);
       if (!cur) return;
       const prev = (cur.overrides?.[stepId] as WaterConfig | undefined) ?? {};
       await saveRecipe({
@@ -214,6 +264,9 @@ export const RecipeEditor: Component<RecipeEditorProps> = (p) => {
     });
     return waterWrites;
   };
+
+  const originalWater = (stepId: string): WaterConfig =>
+    (p.draft?.original.overrides?.[stepId] as WaterConfig | undefined) ?? {};
 
   /** The vessel behind a step's config — supplies the volume ceiling. */
   const stepVessel = (stepId: string): Vessel | undefined =>
@@ -278,12 +331,17 @@ export const RecipeEditor: Component<RecipeEditorProps> = (p) => {
   const brewingGroup = (r: Accessor<Recipe>) => (
     <section class="settings-section" data-testid="recipe-brewing-section">
       <h3>Brewing</h3>
-      <p class="settings-help">
-        The espresso profile this recipe brews with, the bean it's
-        dialled in for, and the numbers. Profiles live on the gateway;
-        manage beans in Library → Beans.
-      </p>
-      <span class="recipe-editor__subfield-label">Profile</span>
+      <Show when={!p.draft}>
+        <p class="settings-help">
+          The espresso profile this recipe brews with, the bean it's
+          dialled in for, and the numbers. Profiles live on the gateway;
+          manage beans in Library → Beans.
+        </p>
+      </Show>
+      <span class="recipe-editor__subfield-label">
+        Profile
+        {was('profileId', originalProfileName)}
+      </span>
       <ProfileFieldRow
         selectedId={r().profileId}
         selectedProfile={() => selectedProfile() ?? null}
@@ -291,7 +349,10 @@ export const RecipeEditor: Component<RecipeEditorProps> = (p) => {
         onOpen={() => setProfileDialogOpen(true)}
         onClear={handleProfileClear}
       />
-      <span class="recipe-editor__subfield-label">Bean</span>
+      <span class="recipe-editor__subfield-label">
+        Bean
+        {was('beanId', originalBeanName)}
+      </span>
       <BeanFieldRow
         selectedId={r().beanId}
         selectedBean={() => selectedBean() ?? null}
@@ -300,8 +361,9 @@ export const RecipeEditor: Component<RecipeEditorProps> = (p) => {
         onClear={handleBeanClear}
       />
       <div class="recipe-editor__field-row recipe-editor__field-row--stack">
-        <label class="recipe-editor__field">
+        <label class="recipe-editor__field" classList={fieldClass('doseGrams')}>
           <span class="recipe-editor__field-label">Dose</span>
+          {was('doseGrams', () => p.draft?.original.doseGrams)}
           <DebouncedNumberField
             value={r().doseGrams}
             onCommit={handleDoseCommit}                      min={0}
@@ -315,10 +377,11 @@ export const RecipeEditor: Component<RecipeEditorProps> = (p) => {
             debounceMs={p.debounceMs}
             class="step-field__input"
           />                  </label>
-        <label class="recipe-editor__field">
+        <label class="recipe-editor__field" classList={fieldClass('grinderSetting')}>
           <span class="recipe-editor__field-label">
             Grinder setting
           </span>
+          {was('grinderSetting', () => p.draft?.original.grinderSetting)}
           <DebouncedNumberField
             value={r().grinderSetting}
             onCommit={handleGrinderSettingCommit}
@@ -333,10 +396,11 @@ export const RecipeEditor: Component<RecipeEditorProps> = (p) => {
             class="step-field__input"
           />
         </label>
-        <label class="recipe-editor__field">
+        <label class="recipe-editor__field" classList={fieldClass('targetYieldGrams')}>
           <span class="recipe-editor__field-label">
             Target yield
           </span>
+          {was('targetYieldGrams', () => p.draft?.original.targetYieldGrams)}
           <DebouncedNumberField
             value={r().targetYieldGrams}
             onCommit={handleTargetYieldCommit}                      min={0}
@@ -350,10 +414,11 @@ export const RecipeEditor: Component<RecipeEditorProps> = (p) => {
             debounceMs={p.debounceMs}
             class="step-field__input"
           />                  </label>
-        <label class="recipe-editor__field">
+        <label class="recipe-editor__field" classList={fieldClass('targetVolumeMl')}>
           <span class="recipe-editor__field-label">
             Target volume
           </span>
+          {was('targetVolumeMl', () => p.draft?.original.targetVolumeMl)}
           <DebouncedNumberField
             value={r().targetVolumeMl}
             onCommit={handleTargetVolumeCommit}                      min={0}
@@ -367,22 +432,34 @@ export const RecipeEditor: Component<RecipeEditorProps> = (p) => {
             class="step-field__input"
           />                  </label>
       </div>
-      <p class="settings-help">
-        Target yield stops the shot at this cup weight — needs a
-        connected scale. Target volume is the fallback stop used
-        when no scale is connected.
-      </p>
+      <Show when={!p.draft}>
+        <p class="settings-help">
+          Target yield stops the shot at this cup weight — needs a
+          connected scale. Target volume is the fallback stop used
+          when no scale is connected.
+        </p>
+      </Show>
     </section>
   );
 
   const pitcherGroup = (r: Accessor<Recipe>) => (
     <section class="settings-section" data-testid="recipe-pitcher-section">
-      <h3>Pitcher</h3>
-      <p class="settings-help">
-        Which milk pitcher this recipe steams with. The pitcher's
-        steam settings are applied at brew time. Manage pitchers in
-        Library → Steam.
-      </p>
+      <h3>
+        Pitcher
+        {was(
+          'pitcherId',
+          () =>
+            (pitchers() ?? []).find((pt) => pt.id === p.draft?.original.pitcherId)
+              ?.name,
+        )}
+      </h3>
+      <Show when={!p.draft}>
+        <p class="settings-help">
+          Which milk pitcher this recipe steams with. The pitcher's
+          steam settings are applied at brew time. Manage pitchers in
+          Library → Steam.
+        </p>
+      </Show>
       <Show
         when={!pitchers.loading}
         fallback={<p class="muted">loading pitchers…</p>}
@@ -433,8 +510,15 @@ export const RecipeEditor: Component<RecipeEditorProps> = (p) => {
             step {(parentRoutine()?.steps ?? []).indexOf(step) + 1}
           </span>
         </Show>
+        {was(
+          `water:${step.id}:vesselId`,
+          () =>
+            (vessels() ?? []).find(
+              (v) => v.id === originalWater(step.id).vesselId,
+            )?.name,
+        )}
       </h3>
-      <Show when={isFirstWaterStep(step)}>
+      <Show when={!p.draft && isFirstWaterStep(step)}>
         <p class="settings-help">
           Which vessel this pours into, and how much. Manage
           vessels in Library → Hot Water.
@@ -479,8 +563,9 @@ export const RecipeEditor: Component<RecipeEditorProps> = (p) => {
         </select>
       </Show>
       <div class="recipe-editor__field-row recipe-editor__field-row--stack">
-        <label class="recipe-editor__field">
+        <label class="recipe-editor__field" classList={fieldClass(`water:${step.id}:volumeMl`)}>
           <span class="recipe-editor__field-label">Volume</span>
+          {was(`water:${step.id}:volumeMl`, () => originalWater(step.id).volumeMl)}
           <DebouncedNumberField
             value={waterCfg(step.id).volumeMl}
             onCommit={(v) =>
@@ -506,8 +591,9 @@ export const RecipeEditor: Component<RecipeEditorProps> = (p) => {
             class="step-field__input"
           />
         </label>
-        <label class="recipe-editor__field">
+        <label class="recipe-editor__field" classList={fieldClass(`water:${step.id}:tempC`)}>
           <span class="recipe-editor__field-label">Temp</span>
+          {was(`water:${step.id}:tempC`, () => originalWater(step.id).tempC)}
           <DebouncedNumberField
             value={waterCfg(step.id).tempC}
             onCommit={(v) => void patchWater(step.id, { tempC: v })}
@@ -529,13 +615,15 @@ export const RecipeEditor: Component<RecipeEditorProps> = (p) => {
 
   return (
     <div class="settings-section-stack" data-testid="recipe-editor">
-      <h2 class="routine-editor__title">Edit Recipe</h2>
+      <h2 class="routine-editor__title">
+        {p.draft ? 'Recipe changes' : 'Edit Recipe'}
+      </h2>
 
       <Switch>
         {/* Only on the *initial* load — `.latest` stays defined through a
             refetch, so a debounced auto-save doesn't unmount the form (which
             would blur the focused field and close the keypad). */}
-        <Match when={recipe.loading && !recipe.latest}>
+        <Match when={!p.draft && stored.loading && !stored.latest}>
           <p class="muted">loading…</p>
         </Match>
         <Match when={recipe() === null}>
@@ -546,164 +634,168 @@ export const RecipeEditor: Component<RecipeEditorProps> = (p) => {
         <Match when={recipe()}>
           {(r) => (
             <>
-              <section class="settings-section">
-                <h3>Name</h3>
-                <input
-                  type="text"
-                  class="routine-editor__name"
-                  value={r().name}
-                  aria-label="Recipe name"
-                  data-testid="recipe-name-input"
-                  onChange={(e) => handleRename(e.currentTarget.value)}
-                />
-              </section>
+              <Show when={!p.draft}>
+                <section class="settings-section">
+                  <h3>Name</h3>
+                  <input
+                    type="text"
+                    class="routine-editor__name"
+                    value={r().name}
+                    aria-label="Recipe name"
+                    data-testid="recipe-name-input"
+                    onChange={(e) => handleRename(e.currentTarget.value)}
+                  />
+                </section>
 
-              <section class="settings-section">
-                <h3>Routine</h3>
-                <p class="settings-help">
-                  Which Routine this Recipe brews — re-target to inherit a
-                  different step sequence.
-                </p>
-                {/*
-                  Defer the select until `routines` has resolved.
-                  Mounting the select against an empty/partial option list
-                  and then swapping in real options later leaves the
-                  browser holding on to the previously-selected fallback
-                  option's index, even when the new option has
-                  `selected` set — the editor would render with the first
-                  routine selected instead of the Recipe's true parent.
-                */}
-                <Show
-                  when={!routines.loading}
-                  fallback={<p class="muted">loading routines…</p>}
-                >
-                  <select
-                    class="recipe-editor__routine-select"
-                    aria-label="Routine"
-                    data-testid="recipe-routine-select"
-                    value={r().routineId}
-                    onChange={(e) =>
-                      handleRoutineChange(e.currentTarget.value)
-                    }
+                <section class="settings-section">
+                  <h3>Routine</h3>
+                  <p class="settings-help">
+                    Which Routine this Recipe brews — re-target to inherit a
+                    different step sequence.
+                  </p>
+                  {/*
+                    Defer the select until `routines` has resolved.
+                    Mounting the select against an empty/partial option list
+                    and then swapping in real options later leaves the
+                    browser holding on to the previously-selected fallback
+                    option's index, even when the new option has
+                    `selected` set — the editor would render with the first
+                    routine selected instead of the Recipe's true parent.
+                  */}
+                  <Show
+                    when={!routines.loading}
+                    fallback={<p class="muted">loading routines…</p>}
                   >
-                    <For each={visibleRoutines()}>
-                      {(b) => <option value={b.id}>{b.name}</option>}
-                    </For>
-                    <Show
-                      when={
-                        !visibleRoutines().some(
-                          (b) => b.id === r().routineId,
-                        )
+                    <select
+                      class="recipe-editor__routine-select"
+                      aria-label="Routine"
+                      data-testid="recipe-routine-select"
+                      value={r().routineId}
+                      onChange={(e) =>
+                        handleRoutineChange(e.currentTarget.value)
                       }
                     >
-                      {/* Keep the current value selectable even if it's a hidden / missing Routine. */}
-                      <option value={r().routineId}>
-                        {parentRoutine()
-                          ? `${parentRoutine()!.name} (hidden)`
-                          : `(missing routine — ${r().routineId})`}
-                      </option>
-                    </Show>
-                  </select>
-                </Show>
-                <p
-                  class="recipe-editor__routine-sequence"
-                  data-testid="recipe-routine-sequence"
-                >
-                  {parentStepSequence()}
-                </p>
-              </section>
-
-              {/* Step-derived groups, in the order the routine runs them —
-                  the editor should read like the drink is made. Brewing and
-                  Pitcher are recipe-level, so they render once at their first
-                  step; Hot water is per-step and repeats. A routine with no
-                  brew step (Tea) correctly shows no Brewing group at all. */}
-              <For each={stepList()}>
-                {(step) => (
-                  <Switch>
-                    <Match when={step.type === 'brew' && isFirstOfType(step)}>
-                      {brewingGroup(r)}
-                    </Match>
-                    <Match when={step.type === 'steam' && isFirstOfType(step)}>
-                      {pitcherGroup(r)}
-                    </Match>
-                    <Match when={step.type === 'water'}>{waterGroup(step)}</Match>
-                  </Switch>
-                )}
-              </For>
-
-
-              <section class="settings-section">
-                <h3>Coming soon</h3>
-                <ul class="recipe-editor__stubs">
-                  <li>
-                    <span class="recipe-editor__stub-label">Grinder</span>
-                    <span class="recipe-editor__stub-note">
-                      Library not built yet
-                    </span>
-                  </li>
-                </ul>
-              </section>
-
-              {/* Low-emphasis management toggle — the primary affordance is
-                  the eye on each Library row. Sits just above Delete (the
-                  other "what to do with this recipe" action) but as a
-                  reversible switch, not a destructive button. */}
-              <label
-                class="settings-checkbox recipe-editor__hide-toggle"
-                data-testid="recipe-hide-toggle"
-              >
-                <input
-                  type="checkbox"
-                  data-testid="recipe-hide-from-home"
-                  checked={!!r().hidden}
-                  onChange={(e) =>
-                    void saveRecipe({ ...r(), hidden: e.currentTarget.checked })
-                  }
-                />
-                <span>Hide from the home screen</span>
-              </label>
-
-              <section class="settings-section">
-                <h3>Delete</h3>
-                <Show
-                  when={confirmingDelete()}
-                  fallback={
-                    <button
-                      type="button"
-                      class="btn btn--danger"
-                      data-testid="delete-recipe-button"
-                      onClick={() => setConfirmingDelete(true)}
-                    >
-                      Delete recipe
-                    </button>
-                  }
-                >
-                  <div
-                    class="routine-editor__delete-confirm"
-                    data-testid="delete-confirm"
+                      <For each={visibleRoutines()}>
+                        {(b) => <option value={b.id}>{b.name}</option>}
+                      </For>
+                      <Show
+                        when={
+                          !visibleRoutines().some(
+                            (b) => b.id === r().routineId,
+                          )
+                        }
+                      >
+                        {/* Keep the current value selectable even if it's a hidden / missing Routine. */}
+                        <option value={r().routineId}>
+                          {parentRoutine()
+                            ? `${parentRoutine()!.name} (hidden)`
+                            : `(missing routine — ${r().routineId})`}
+                        </option>
+                      </Show>
+                    </select>
+                  </Show>
+                  <p
+                    class="recipe-editor__routine-sequence"
+                    data-testid="recipe-routine-sequence"
                   >
-                    <p>Delete "{r().name}"? This can't be undone.</p>
-                    <div class="routine-editor__button-row">
+                    {parentStepSequence()}
+                  </p>
+                </section>
+
+                </Show>
+
+                {/* Step-derived groups, in the order the routine runs them —
+                    the editor should read like the drink is made. Brewing and
+                    Pitcher are recipe-level, so they render once at their first
+                    step; Hot water is per-step and repeats. A routine with no
+                    brew step (Tea) correctly shows no Brewing group at all. */}
+                <For each={stepList()}>
+                  {(step) => (
+                    <Switch>
+                      <Match when={step.type === 'brew' && isFirstOfType(step)}>
+                        {brewingGroup(r)}
+                      </Match>
+                      <Match when={step.type === 'steam' && isFirstOfType(step)}>
+                        {pitcherGroup(r)}
+                      </Match>
+                      <Match when={step.type === 'water'}>{waterGroup(step)}</Match>
+                    </Switch>
+                  )}
+                </For>
+
+                <Show when={!p.draft}>
+                <section class="settings-section">
+                  <h3>Coming soon</h3>
+                  <ul class="recipe-editor__stubs">
+                    <li>
+                      <span class="recipe-editor__stub-label">Grinder</span>
+                      <span class="recipe-editor__stub-note">
+                        Library not built yet
+                      </span>
+                    </li>
+                  </ul>
+                </section>
+
+                {/* Low-emphasis management toggle — the primary affordance is
+                    the eye on each Library row. Sits just above Delete (the
+                    other "what to do with this recipe" action) but as a
+                    reversible switch, not a destructive button. */}
+                <label
+                  class="settings-checkbox recipe-editor__hide-toggle"
+                  data-testid="recipe-hide-toggle"
+                >
+                  <input
+                    type="checkbox"
+                    data-testid="recipe-hide-from-home"
+                    checked={!!r().hidden}
+                    onChange={(e) =>
+                      void saveRecipe({ ...r(), hidden: e.currentTarget.checked })
+                    }
+                  />
+                  <span>Hide from the home screen</span>
+                </label>
+
+                <section class="settings-section">
+                  <h3>Delete</h3>
+                  <Show
+                    when={confirmingDelete()}
+                    fallback={
                       <button
                         type="button"
                         class="btn btn--danger"
-                        data-testid="confirm-delete-recipe-button"
-                        onClick={handleDelete}
+                        data-testid="delete-recipe-button"
+                        onClick={() => setConfirmingDelete(true)}
                       >
-                        Yes, delete
+                        Delete recipe
                       </button>
-                      <button
-                        type="button"
-                        class="btn"
-                        onClick={() => setConfirmingDelete(false)}
-                      >
-                        Cancel
-                      </button>
+                    }
+                  >
+                    <div
+                      class="routine-editor__delete-confirm"
+                      data-testid="delete-confirm"
+                    >
+                      <p>Delete "{r().name}"? This can't be undone.</p>
+                      <div class="routine-editor__button-row">
+                        <button
+                          type="button"
+                          class="btn btn--danger"
+                          data-testid="confirm-delete-recipe-button"
+                          onClick={handleDelete}
+                        >
+                          Yes, delete
+                        </button>
+                        <button
+                          type="button"
+                          class="btn"
+                          onClick={() => setConfirmingDelete(false)}
+                        >
+                          Cancel
+                        </button>
+                      </div>
                     </div>
-                  </div>
-                </Show>
-              </section>
+                  </Show>
+                </section>
+              </Show>
               <PickerDialog
                 open={profileDialogOpen()}
                 onClose={() => setProfileDialogOpen(false)}
