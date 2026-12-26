@@ -62,8 +62,10 @@ const decimals = (n: number): number => {
  * and clamp to `min`/`max`.
  *
  * External value changes (e.g. a repository refetch) snap the local value
- * iff the input is not focused — that way a save round-trip mid-type
- * doesn't blow away what the user is in the middle of writing.
+ * iff the input is not focused and no edit is waiting on the debounce — that
+ * way a save round-trip mid-type doesn't blow away what the user is in the
+ * middle of writing. The debounce check matters for the steppers, which edit
+ * without ever focusing the input.
  *
  * Empty/whitespace → undefined; non-numeric → undefined; otherwise Number.
  */
@@ -80,7 +82,8 @@ export const DebouncedNumberField: Component<DebouncedNumberFieldProps> = (
 
   createEffect(() => {
     const v = p.value;
-    if (!focused) setLocal(v === undefined ? '' : String(v));
+    if (!focused && timer === undefined)
+      setLocal(v === undefined ? '' : String(v));
   });
 
   const parse = (raw: string): number | undefined => {
