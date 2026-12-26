@@ -1,4 +1,11 @@
-import { Show, type Accessor, type Component } from 'solid-js';
+import {
+  Show,
+  createEffect,
+  createSignal,
+  on,
+  type Accessor,
+  type Component,
+} from 'solid-js';
 import { useUserPrefs } from '../../../UserPrefsContext';
 import {
   WATER_DEAD_ZONE_MM,
@@ -9,14 +16,18 @@ import type { WaterLevelsSnapshot } from '../../../snapshot';
 import { DebouncedNumberField } from './library/DebouncedNumberField';
 import { log } from '../../../debugLog';
 
+/** How long a written critical level outranks water frames that disagree. */
+const REFILL_CONFIRM_MS = 5000;
+
 export interface AlertsSectionProps {
   /** Live water-levels accessor — supplies the machine's current refill
    *  (critical) threshold, which the Critical field reads and writes. When
    *  absent (no machine / tests) the Critical field shows "—" and is hidden. */
   waterLevels?: Accessor<WaterLevelsSnapshot | null>;
   /** Writes the machine's refill threshold (mm). Defaults to the gateway POST.
-   *  Injected so tests can capture the write without hitting the network. */
-  onSetRefillLevel?: (mm: number) => void;
+   *  Injected so tests can capture the write without hitting the network. A
+   *  rejected promise drops the field back to the machine's value. */
+  onSetRefillLevel?: (mm: number) => void | Promise<unknown>;
 }
 
 /**
@@ -28,6 +39,8 @@ export interface AlertsSectionProps {
  *    (`refillLevel`, from the water stream). Editing it writes through to the
  *    DE1 via `api.setRefillLevel`, and the displayed value reads back from the
  *    machine — so the skin's critical alert and the machine stay in sync.
+ *    A just-written value is held on screen until the machine echoes it, since
+ *    frames already in flight still carry the old level.
  *
  * Warn is clamped to sit at/above the machine's critical level; critical is
  * clamped at/below warn, so the pair never inverts.
@@ -42,17 +55,47 @@ export const AlertsSection: Component<AlertsSectionProps> = (p) => {
   const toDisp = (raw: number): number => raw + WATER_DEAD_ZONE_MM;
   const fromDisp = (disp: number): number => disp - WATER_DEAD_ZONE_MM;
 
-  const refillRaw = (): number | null => p.waterLevels?.()?.refillLevel ?? null;
+  // The level we last wrote, shown in place of the machine's until a frame
+  // confirms it. Expiry is checked as frames arrive, so no timer is needed.
+  const [written, setWritten] = createSignal<{
+    raw: number;
+    at: number;
+  } | null>(null);
+  createEffect(
+    on(
+      () => p.waterLevels?.(),
+      (frame) => {
+        const w = written();
+        if (!w) return;
+        if (
+          frame?.refillLevel === w.raw ||
+          Date.now() - w.at >= REFILL_CONFIRM_MS
+        )
+          setWritten(null);
+      },
+      { defer: true },
+    ),
+  );
+
+  const refillRaw = (): number | null => {
+    const machine = p.waterLevels?.()?.refillLevel ?? null;
+    return machine === null ? null : (written()?.raw ?? machine);
+  };
   const refillDisp = (): number | null => {
     const r = refillRaw();
     return r === null ? null : toDisp(r);
   };
-  const writeRefill =
-    p.onSetRefillLevel ??
-    ((mm: number) =>
-      void api
-        .setRefillLevel(mm)
-        .catch((e) => log.warn('water', 'set refill level failed', e)));
+  const writeRefill = async (raw: number) => {
+    const w = { raw, at: Date.now() };
+    setWritten(w);
+    try {
+      await (p.onSetRefillLevel ?? api.setRefillLevel)(raw);
+    } catch (e) {
+      log.warn('water', 'set refill level failed', e);
+      // Leave a newer write alone.
+      if (written() === w) setWritten(null);
+    }
+  };
 
   // Warn floor = the machine's critical level (skin warns no later than the
   // machine's hard stop). Falls back to 0 (raw) when no machine has reported one.
@@ -68,7 +111,10 @@ export const AlertsSection: Component<AlertsSectionProps> = (p) => {
   const commitCritical = (disp: number | undefined) => {
     if (disp === undefined) return;
     const raw = fromDisp(disp);
-    writeRefill(Math.max(0, Math.min(prefs.waterWarnMm(), raw)));
+    // Whole mm: the gateway truncates, so a fraction would never be confirmed.
+    void writeRefill(
+      Math.trunc(Math.max(0, Math.min(prefs.waterWarnMm(), raw))),
+    );
   };
 
   return (
@@ -111,7 +157,7 @@ export const AlertsSection: Component<AlertsSectionProps> = (p) => {
                 value={refillDisp() ?? undefined}
                 onCommit={commitCritical}
                 min={WATER_DEAD_ZONE_MM}
-                max={WATER_TANK_MAX_MM}
+                max={Math.min(WATER_TANK_MAX_MM, toDisp(prefs.waterWarnMm()))}
                 step={1}
                 steppers
                 unit="mm"
