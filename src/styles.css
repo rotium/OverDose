@@ -1959,23 +1959,44 @@ html {
   padding: 0 1.25rem 0.85rem;
 }
 
-/* Sticky so it stays reachable while the roaster tree scrolls underneath. The
-   top margin gives breathing room under the header at rest; it pins flush when
-   the list scrolls. A sticky band of the picker's own background keeps rows
-   from peeking above it. */
-.bean-picker__search {
+/* Search + Beans button. Sticky so both stay reachable while the roaster tree
+   scrolls underneath; the band's own background keeps rows from peeking. */
+.bean-picker__bar {
   position: sticky;
   top: 0;
   z-index: 1;
-  width: 100%;
-  box-sizing: border-box;
-  margin: 0.85rem 0 0;
+  display: flex;
+  gap: 0.6rem;
+  padding: 0.85rem 0 0.5rem;
+  background: var(--bg-elev);
+}
+
+.bean-picker__bar .btn {
+  flex: none;
+}
+
+.bean-picker__search {
+  flex: 1;
+  min-width: 0;
   padding: 0.55rem 0.75rem;
   border-radius: 6px;
   border: 1px solid var(--border);
   background: var(--bg-elev);
   color: var(--fg);
   font-size: 0.95rem;
+}
+
+.bean-picker .bean-tree {
+  margin-top: 0.25rem;
+}
+
+.bean-picker .library-list__row--selected {
+  border-color: var(--accent);
+  background: rgba(59, 130, 246, 0.12);
+}
+
+.bean-picker .library-list__row--new {
+  border-color: var(--accent);
 }
 
 .bean-picker__search::placeholder {
@@ -2173,6 +2194,50 @@ html {
 
 .side-sheet__body {
   padding: 1rem 1.25rem 1.25rem;
+}
+
+/* ─── Beans drawer (opened from the bean picker) ──────────────────── */
+
+/* Fixed host above the picker dialog (z 20); the sheet and its backdrop are
+   positioned inside it. */
+.beans-drawer {
+  position: fixed;
+  inset: 0;
+  bottom: var(--keyboard-inset);
+  z-index: 30;
+  overflow: clip;
+}
+
+.beans-drawer__sheet {
+  overflow: hidden;
+}
+
+.beans-drawer__sheet > .side-sheet__scroll {
+  height: 100%;
+}
+
+/* The sheet is the card here, so the list drops its own. */
+.beans-drawer .routines-section > .settings-section-stack > .settings-section {
+  padding: 0;
+  border: none;
+  background: none;
+}
+
+/* Let the bean editor position against the sheet instead of the (scrolling)
+   section, so it covers the drawer wherever the list was scrolled to. */
+.beans-drawer .routines-section {
+  position: static;
+}
+
+.beans-drawer .routines-section > .side-sheet {
+  width: 100%;
+  border-left: none;
+  box-shadow: none;
+  z-index: 13; /* over the drawer's own close button */
+}
+
+.beans-drawer__back {
+  margin-bottom: 1rem;
 }
 
 /* ─── Picker dialog ───────────────────────────────────────────────── */
@@ -5535,6 +5600,11 @@ html {
 
 .bean-tree__badge--muted {
   opacity: 0.6;
+}
+
+.bean-tree__badge--new {
+  background: var(--accent);
+  color: #fff;
 }
 
 /* Trailing edge of a bean row: the country/region meta and the read-only

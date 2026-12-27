@@ -35,6 +35,12 @@ export interface BeansSectionProps {
   /** Forwarded to BeanEditor for the derived "Recent shots" rating. */
   loadShots?: BeanEditorProps['loadShots'];
   debounceMs?: number;
+  /** Hosted in the picker's BeansDrawer: the editor fills the drawer with a
+   *  "‹ Beans" way back, and the drawer owns Escape. */
+  inDrawer?: boolean;
+  /** Hands the drawer a function that leaves the innermost open layer (the
+   *  editor, then the new-bean form) and returns false when there is none. */
+  bindStepBack?: (stepBack: () => boolean) => void;
 }
 
 /**
@@ -152,7 +158,16 @@ export const BeansSection: Component<BeansSectionProps> = (props) => {
     openEditor(created.id);
   };
 
+  const stepBack = (): boolean => {
+    if (selectedId() !== null) closeEditor();
+    else if (creating()) cancelCreate();
+    else return false;
+    return true;
+  };
+
   onMount(() => {
+    props.bindStepBack?.(stepBack);
+    if (props.inDrawer) return;
     const handler = (e: KeyboardEvent) => {
       if (e.key === 'Escape' && selectedId() !== null) closeEditor();
     };
@@ -351,16 +366,28 @@ export const BeansSection: Component<BeansSectionProps> = (props) => {
           aria-modal="true"
           aria-label="Bean editor"
         >
-          <button
-            type="button"
-            class="side-sheet__close"
-            aria-label="Close editor"
-            data-testid="side-sheet-close"
-            onClick={closeEditor}
-          >
-            ×
-          </button>
+          <Show when={!props.inDrawer}>
+            <button
+              type="button"
+              class="side-sheet__close"
+              aria-label="Close editor"
+              data-testid="side-sheet-close"
+              onClick={closeEditor}
+            >
+              ×
+            </button>
+          </Show>
           <div class="side-sheet__body">
+            <Show when={props.inDrawer}>
+              <button
+                type="button"
+                class="btn beans-drawer__back"
+                data-testid="beans-drawer-back"
+                onClick={closeEditor}
+              >
+                ‹ Beans
+              </button>
+            </Show>
             <BeanEditor
               beanId={selectedId()!}
               onClose={closeEditor}

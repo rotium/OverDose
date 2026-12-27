@@ -27,7 +27,7 @@ import { useRepositories } from '../../../../RepositoriesContext';
 import { DebouncedNumberField } from './DebouncedNumberField';
 import { PickerDialog } from '../../../PickerDialog';
 import { ProfilePicker } from './ProfilePicker';
-import { BeanPicker } from './BeanPicker';
+import { BeanPickerDialog } from '../../../BeanPickerDialog';
 import { api, type Bean, type ProfileRecord } from '../../../../api';
 import { recipeChanges, type RecipeChangeKey } from '../../../../recipeChanges';
 
@@ -167,7 +167,7 @@ export const RecipeEditor: Component<RecipeEditorProps> = (p) => {
   // rather than "missing". Null only on real failure (deleted / offline).
   const loadBeanById = (id: string): Promise<Bean | null> =>
     (p.loadBeanById ?? ((x) => api.beanById(x).catch(() => null)))(id);
-  const [selectedBean] = createResource<Bean | null, string>(
+  const [selectedBean, { refetch: refetchBean }] = createResource<Bean | null, string>(
     () => recipe()?.beanId,
     (id) => loadBeanById(id),
   );
@@ -812,20 +812,16 @@ export const RecipeEditor: Component<RecipeEditorProps> = (p) => {
                   loadProfiles={p.loadProfiles}
                 />
               </PickerDialog>
-              <PickerDialog
-                open={beanDialogOpen()}
+              <BeanPickerDialog
+                open={beanDialogOpen}
                 onClose={() => setBeanDialogOpen(false)}
-                title="Choose a bean"
                 description="Beans stored on the machine. Pick the one this recipe is for."
                 testId="recipe-bean-dialog"
-              >
-                <BeanPicker
-                  selectedId={r().beanId}
-                  onSelect={handleBeanSelect}
-                  onCancel={() => setBeanDialogOpen(false)}
-                  loadBeans={p.loadBeans}
-                />
-              </PickerDialog>
+                selectedId={() => r().beanId}
+                onSelect={handleBeanSelect}
+                onBeansChanged={() => void refetchBean()}
+                loadBeans={p.loadBeans}
+              />
             </>
           )}
         </Match>

@@ -18,7 +18,8 @@ import {
 import { shotDoseG, shotHeadline } from '../shotStats';
 import { ShotReview } from './ShotReview';
 import { PickerDialog } from './PickerDialog';
-import { BeanCard, GrindCard, BeanPickerDialog } from './ShotFieldCards';
+import { BeanCard, GrindCard } from './ShotFieldCards';
+import { BeanPickerDialog } from './BeanPickerDialog';
 import { CheckIcon, CloseIcon, PencilIcon, TrashIcon } from './icons';
 
 /** Local time-of-day + date, for the delete-confirm subtitle. */
@@ -372,6 +373,14 @@ export const ShotHistoryDetail: Component<{
         onClose={() => setBeanPickerOpen(false)}
         selectedId={beanId}
         onSelect={(id) => void handleBeanSelect(id)}
+        onBeansChanged={({ before, after }) => {
+          // Renamed in the drawer: take the new name, saved with the edit.
+          if (!before || !after) return;
+          if (before.name === after.name && before.roaster === after.roaster)
+            return;
+          setCoffeeName(after.name);
+          setCoffeeRoaster(after.roaster);
+        }}
         loadBeans={p.loadBeans}
         testId="shot-detail-bean-dialog"
       />

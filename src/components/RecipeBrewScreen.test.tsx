@@ -24,6 +24,7 @@ import type {
   ProfileRecord,
   ShotPatch,
 } from '../api';
+import { api } from '../api';
 import type { WsStream } from '../streams';
 import type { SteamMode } from '../prefs';
 
@@ -817,6 +818,41 @@ describe('RecipeBrewScreen', () => {
         expect(body?.context?.coffeeRoaster).toBe('Square Mile');
         expect(body?.context?.extras).toEqual({ beanId: 'bean-7' });
       });
+    });
+
+    it('re-stamps the shot when the selected bean is renamed in the Beans drawer', async () => {
+      let bean = {
+        id: 'bean-7',
+        roaster: 'Square Mile',
+        name: 'Red Brick',
+        decaf: false,
+        archived: false,
+        createdAt: '2026-01-01T00:00:00Z',
+        updatedAt: '2026-01-01T00:00:00Z',
+      };
+      const list = vi.spyOn(api, 'beans').mockImplementation(async () => [bean]);
+      const { onApplyWorkflow } = renderScreen({
+        routines: [cappuccino()],
+        recipes: [
+          sampleRecipe({ profileId: 'profile:p1', beanId: 'bean-7' }),
+        ],
+        loadProfileById: () => Promise.resolve(profileWithSteps),
+        loadBeanById: () => Promise.resolve(bean),
+      });
+      await screen.findByText('Red Brick');
+      fireEvent.click(screen.getByTestId('prep-card-bean-change'));
+      fireEvent.click(await screen.findByTestId('bean-picker-manage'));
+      bean = { ...bean, name: 'Redder Brick' };
+      fireEvent.click(await screen.findByTestId('beans-drawer-close'));
+      await waitFor(() => {
+        expect(screen.getByTestId('prep-card-bean-name')).toHaveTextContent(
+          'Redder Brick',
+        );
+        expect(
+          onApplyWorkflow.mock.calls.at(-1)?.[0]?.context?.coffeeName,
+        ).toBe('Redder Brick');
+      });
+      list.mockRestore();
     });
 
     it('overrides the pushed profile target_volume from the draft', async () => {

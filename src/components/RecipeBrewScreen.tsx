@@ -49,7 +49,8 @@ import { buildProfileCurve } from '../profile/curve';
 import { deriveShotStats } from '../shotStats';
 import { gatewayCaughtUp } from '../liveShotAdapter';
 import { ShotReview } from './ShotReview';
-import { BeanCard, GrindCard, BeanPickerDialog } from './ShotFieldCards';
+import { BeanCard, GrindCard } from './ShotFieldCards';
+import { BeanPickerDialog } from './BeanPickerDialog';
 import {
   HOT_WATER_TEMP_MAX_C,
   HOT_WATER_TEMP_MIN_C,
@@ -65,7 +66,6 @@ import {
 } from '../autoStop';
 import { ProfileCurveChart } from './settings/sections/library/ProfileCurveChart';
 import { ProfilePicker } from './settings/sections/library/ProfilePicker';
-import { BeanPicker } from './settings/sections/library/BeanPicker';
 import { PickerDialog } from './PickerDialog';
 import { DebouncedNumberField } from './settings/sections/library/DebouncedNumberField';
 import { RecipeChangesDrawer } from './RecipeChangesDrawer';
@@ -417,7 +417,7 @@ export const RecipeBrewScreen: Component<RecipeBrewScreenProps> = (p) => {
   // stamp onto the shot. Null-on-error; resolves archived beans too.
   const beanLoader = (id: string): Promise<Bean | null> =>
     (p.loadBeanById ?? ((x) => api.beanById(x).catch(() => null)))(id);
-  const [bean] = createResource<Bean | null, string>(
+  const [bean, { refetch: refetchBean }] = createResource<Bean | null, string>(
     () => draft()?.beanId,
     (id) => beanLoader(id),
   );
@@ -1124,6 +1124,7 @@ export const RecipeBrewScreen: Component<RecipeBrewScreenProps> = (p) => {
                 loadProfiles={p.loadProfiles}
                 bean={() => bean() ?? null}
                 beanLoading={() => bean.loading}
+                onBeansChanged={() => void refetchBean()}
                 loadBeans={p.loadBeans}
                 pitchers={() => pitchers() ?? []}
                 pitchersLoading={() => pitchers.loading}
@@ -1353,6 +1354,8 @@ const PrepCard: Component<{
   loadProfiles?: () => Promise<ProfileRecord[]>;
   bean: Accessor<Bean | null>;
   beanLoading: Accessor<boolean>;
+  /** Beans were edited from the picker — re-resolve the selected one. */
+  onBeansChanged: () => void;
   loadBeans?: () => Promise<Bean[]>;
   pitchers: Accessor<Pitcher[]>;
   pitchersLoading: Accessor<boolean>;
@@ -1406,6 +1409,7 @@ const PrepCard: Component<{
             loadProfiles={p.loadProfiles}
             bean={p.bean}
             beanLoading={p.beanLoading}
+            onBeansChanged={p.onBeansChanged}
             loadBeans={p.loadBeans}
           />
         </Match>
@@ -1585,6 +1589,8 @@ const BrewPrep: Component<{
   loadProfiles?: () => Promise<ProfileRecord[]>;
   bean: Accessor<Bean | null>;
   beanLoading: Accessor<boolean>;
+  /** Beans were edited from the picker — re-resolve the selected one. */
+  onBeansChanged: () => void;
   loadBeans?: () => Promise<Bean[]>;
 }> = (p) => {
   const profile = (): ProfileRecord | null => p.profile();
@@ -1793,20 +1799,16 @@ const BrewPrep: Component<{
           />
         </PickerDialog>
 
-        <PickerDialog
-          open={beanDialogOpen()}
+        <BeanPickerDialog
+          open={beanDialogOpen}
           onClose={() => setBeanDialogOpen(false)}
-          title="Choose a bean"
           description="Sets the coffee recorded for this shot."
           testId="prep-card-bean-dialog"
-        >
-          <BeanPicker
-            selectedId={p.draft()?.beanId}
-            onSelect={handleBeanSelect}
-            onCancel={() => setBeanDialogOpen(false)}
-            loadBeans={p.loadBeans}
-          />
-        </PickerDialog>
+          selectedId={() => p.draft()?.beanId}
+          onSelect={handleBeanSelect}
+          onBeansChanged={p.onBeansChanged}
+          loadBeans={p.loadBeans}
+        />
 
       </div>
 
@@ -2477,6 +2479,13 @@ const PostBrewView: Component<{
     scheduleSave();
   };
 
+  const handleBeanRenamed = (b: Bean): void => {
+    beanTouched = true;
+    setCoffeeName(b.name);
+    setCoffeeRoaster(b.roaster);
+    scheduleSave();
+  };
+
   // Persist target: the *real* gateway id, and only once the gateway record
   // is the one on screen. While the optimistic record shows, summary() may
   // still point at the PREVIOUS shot — saving then would annotate the wrong
@@ -2618,6 +2627,13 @@ const PostBrewView: Component<{
       onClose={() => setBeanPickerOpen(false)}
       selectedId={beanId}
       onSelect={(id) => void handleBeanSelect(id)}
+      onBeansChanged={({ before, after }) => {
+        // Renamed in the drawer: the shot stores the name, so update it too.
+        if (!before || !after) return;
+        if (before.name === after.name && before.roaster === after.roaster)
+          return;
+        handleBeanRenamed(after);
+      }}
       loadBeans={p.loadBeans}
       testId="post-brew-bean-dialog"
     />
