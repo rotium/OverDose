@@ -3,6 +3,7 @@ import {
   Match,
   Show,
   Switch,
+  batch,
   createEffect,
   createMemo,
   createResource,
@@ -48,7 +49,8 @@ import { buildProfileCurve } from '../profile/curve';
 import { deriveShotStats } from '../shotStats';
 import { gatewayCaughtUp } from '../liveShotAdapter';
 import { ShotReview } from './ShotReview';
-import { BeanCard, GrindCard, BeanPickerDialog } from './ShotFieldCards';
+import { BeanCard, GrindCard } from './ShotFieldCards';
+import { BeanPickerDialog } from './BeanPickerDialog';
 import {
   HOT_WATER_TEMP_MAX_C,
   HOT_WATER_TEMP_MIN_C,
@@ -64,9 +66,10 @@ import {
 } from '../autoStop';
 import { ProfileCurveChart } from './settings/sections/library/ProfileCurveChart';
 import { ProfilePicker } from './settings/sections/library/ProfilePicker';
-import { BeanPicker } from './settings/sections/library/BeanPicker';
 import { PickerDialog } from './PickerDialog';
 import { DebouncedNumberField } from './settings/sections/library/DebouncedNumberField';
+import { RecipeChangesDrawer } from './RecipeChangesDrawer';
+import { recipeChanges } from '../recipeChanges';
 import { log } from '../debugLog';
 import {
   clampVolumeToVessel,
@@ -116,6 +119,18 @@ export type StepStatus =
 const DEFAULT_WATER_FLOW = 6.0;
 const DEFAULT_WATER_VOLUME_ML = 250;
 const DEFAULT_WATER_TEMP_C = 90;
+
+/** One water step's pour, as edited in prep. */
+interface WaterDraft {
+  vesselId: string | null;
+  volumeMl: number;
+  tempC: number;
+  flow: number;
+  /** The user changed something, so there is something to apply. */
+  touched: boolean;
+  /** What the step started from, so a default isn't mistaken for a change. */
+  seed: { vesselId: string | null; volumeMl: number; tempC: number };
+}
 
 export const stepToGatewayState = (t: StepType): MachineState => {
   switch (t) {
@@ -249,8 +264,9 @@ export interface RecipeBrewScreenProps {
  * Per-shot draft of the brew parameters. Seeded from the Recipe when the
  * screen opens, then edited freely in the prep card — these are ephemeral
  * overrides for *this shot only* and never write back to the saved Recipe
- * (they're the "run-time override" layer of the effective-config chain;
- * see [[starter-skin-vocabulary]]). The eventual gateway push reads from
+ * by themselves (they're the "run-time override" layer of the effective-config
+ * chain; see [[starter-skin-vocabulary]]). The result screen's "Recipe
+ * changes" drawer is where the user can keep them. The eventual gateway push reads from
  * here, not from the Recipe.
  */
 interface ShotDraft {
@@ -302,8 +318,13 @@ export const RecipeBrewScreen: Component<RecipeBrewScreenProps> = (p) => {
     },
   );
 
+  // The recipe as last saved from the "Recipe changes" drawer; it takes over
+  // from the loaded one (a new recipe replaces it as what "Brew again" runs).
+  const [savedRecipe, setSavedRecipe] = createSignal<Recipe | null>(null);
+  const baseRecipe = (): Recipe | null | undefined =>
+    savedRecipe() ?? bundle()?.recipe;
   const recipe = (): Recipe | null | undefined =>
-    bundle.loading ? undefined : (bundle()?.recipe ?? null);
+    bundle.loading ? undefined : (baseRecipe() ?? null);
   const routine = (): Routine | null | undefined =>
     bundle.loading ? undefined : (bundle()?.routine ?? null);
 
@@ -396,7 +417,7 @@ export const RecipeBrewScreen: Component<RecipeBrewScreenProps> = (p) => {
   // stamp onto the shot. Null-on-error; resolves archived beans too.
   const beanLoader = (id: string): Promise<Bean | null> =>
     (p.loadBeanById ?? ((x) => api.beanById(x).catch(() => null)))(id);
-  const [bean] = createResource<Bean | null, string>(
+  const [bean, { refetch: refetchBean }] = createResource<Bean | null, string>(
     () => draft()?.beanId,
     (id) => beanLoader(id),
   );
@@ -421,7 +442,7 @@ export const RecipeBrewScreen: Component<RecipeBrewScreenProps> = (p) => {
   };
   createEffect(() => {
     const d = draft();
-    const rec = bundle()?.recipe;
+    const rec = baseRecipe();
     const prof = profile();
     if (!d || !rec) return;
     // Only push when we have a resolved profile to load. No profileId (or
@@ -654,25 +675,44 @@ export const RecipeBrewScreen: Component<RecipeBrewScreenProps> = (p) => {
   const [vessels] = createResource<Vessel[]>(() =>
     (p.loadVessels ?? (() => repos.vessels.list()))(),
   );
-  const [vesselId, setVesselId] = createSignal<string | null>(null);
-  const [waterVolumeMl, setWaterVolumeMl] = createSignal<number | null>(null);
-  const [waterTempC, setWaterTempC] = createSignal<number | null>(null);
-  const [waterFlow, setWaterFlow] = createSignal<number | null>(null);
+  // One draft per water step: a recipe can pour twice at different settings.
+  const [waterDrafts, setWaterDrafts] = createSignal<Record<string, WaterDraft>>(
+    {},
+  );
+  // The step the pour below belongs to: the current one, else the next to
+  // come, so its settings are on the machine before the user gets there.
+  const waterStep = createMemo<RoutineStep | undefined>(() => {
+    const water = steps().filter((s) => s.type === 'water');
+    return (
+      water.find((s) => steps().indexOf(s) >= currentIdx()) ??
+      water[water.length - 1]
+    );
+  });
+  const waterDraft = createMemo<WaterDraft | undefined>(() => {
+    const step = waterStep();
+    return step ? waterDrafts()[step.id] : undefined;
+  });
+  const vesselId = (): string | null => waterDraft()?.vesselId ?? null;
+  const waterVolumeMl = (): number | null => waterDraft()?.volumeMl ?? null;
+  const waterTempC = (): number | null => waterDraft()?.tempC ?? null;
+  const waterFlow = (): number | null => waterDraft()?.flow ?? null;
+  const waterTouched = (): boolean => waterDraft()?.touched ?? false;
+  const waterReady = (): boolean => waterDraft() !== undefined;
   // The sensor choice for this pour. Only meaningful with a scale attached —
   // with none, counting is the only reading available.
   const [waterUseScale, setWaterUseScale] = createSignal(true);
-  const [waterTouched, setWaterTouched] = createSignal(false);
-  const waterReady = (): boolean => waterVolumeMl() !== null;
 
   const selectedVessel = (): Vessel | null =>
     (vessels() ?? []).find((v) => v.id === vesselId()) ?? null;
 
-  /** The water step's saved config, if this recipe configured one. */
-  const waterStepConfig = (): WaterConfig | null => {
-    const step = steps()[currentIdx()];
-    if (!step || step.type !== 'water') return null;
-    const rec = bundle()?.recipe;
-    return (rec?.overrides?.[step.id] as WaterConfig | undefined) ?? null;
+  const editWater = (patch: Partial<WaterDraft>) => {
+    const step = waterStep();
+    const cur = waterDraft();
+    if (!step || !cur) return;
+    setWaterDrafts((all) => ({
+      ...all,
+      [step.id]: { ...cur, ...patch, touched: true },
+    }));
   };
 
   const selectVessel = (id: string) => {
@@ -680,46 +720,49 @@ export const RecipeBrewScreen: Component<RecipeBrewScreenProps> = (p) => {
     // Re-tapping the vessel you're already on is a no-op, so it can't wipe a
     // volume you just dialled in.
     if (!v || vesselId() === v.id) return;
-    setVesselId(v.id);
-    setWaterFlow(v.flow);
     // Picking a vessel seeds the pour to its capacity — you chose the mug, so
     // start it full and dial down.
-    setWaterVolumeMl(v.capacityMl);
-    setWaterTouched(true);
+    editWater({ vesselId: v.id, flow: v.flow, volumeMl: v.capacityMl });
   };
 
-  const editWaterVolume = (v: number) => {
-    setWaterVolumeMl(clampVolumeToVessel(v, selectedVessel()?.capacityMl));
-    setWaterTouched(true);
-  };
-  const editWaterTemp = (v: number) => {
-    setWaterTempC(v);
-    setWaterTouched(true);
-  };
+  const editWaterVolume = (v: number) =>
+    editWater({ volumeMl: clampVolumeToVessel(v, selectedVessel()?.capacityMl) });
+  const editWaterTemp = (v: number) => editWater({ tempC: v });
   // Flow is the one vessel-owned value here, so overriding it detaches.
-  const editWaterFlow = (v: number) => {
-    setWaterFlow(v);
-    setVesselId(null);
-    setWaterTouched(true);
-  };
+  const editWaterFlow = (v: number) => editWater({ flow: v, vesselId: null });
 
-  // Seed once the vessel list is in. Prefer the recipe's water step; otherwise
-  // leave the vessel unpicked and start from the global temperature default,
-  // so an untouched prep is a no-op and the machine keeps its settings.
+  // Seed every water step once the vessel list is in. Prefer the recipe's
+  // config for that step; otherwise leave the vessel unpicked and start from
+  // the global temperature default, so an untouched prep is a no-op and the
+  // machine keeps its settings.
   createEffect(() => {
-    if (waterReady()) return;
     const list = vessels();
     if (!list || bundle.loading) return;
-    if (!steps().some((st) => st.type === 'water')) return;
-    const cfg = waterStepConfig();
-    const v = cfg?.vesselId ? list.find((x) => x.id === cfg.vesselId) : undefined;
-    setVesselId(v?.id ?? null);
-    setWaterFlow(v?.flow ?? DEFAULT_WATER_FLOW);
-    setWaterVolumeMl(
-      clampVolumeToVessel(cfg?.volumeMl ?? v?.capacityMl ?? DEFAULT_WATER_VOLUME_ML, v?.capacityMl),
-    );
-    setWaterTempC(cfg?.tempC ?? p.hotWaterTempC?.() ?? DEFAULT_WATER_TEMP_C);
-    setWaterTouched(false);
+    const have = waterDrafts();
+    const missing = steps().filter((s) => s.type === 'water' && !have[s.id]);
+    if (missing.length === 0) return;
+    const added: Record<string, WaterDraft> = {};
+    for (const step of missing) {
+      const cfg = baseRecipe()?.overrides?.[step.id] as WaterConfig | undefined;
+      const v = cfg?.vesselId
+        ? list.find((x) => x.id === cfg.vesselId)
+        : undefined;
+      const seed = {
+        vesselId: v?.id ?? null,
+        volumeMl: clampVolumeToVessel(
+          cfg?.volumeMl ?? v?.capacityMl ?? DEFAULT_WATER_VOLUME_ML,
+          v?.capacityMl,
+        ),
+        tempC: cfg?.tempC ?? p.hotWaterTempC?.() ?? DEFAULT_WATER_TEMP_C,
+      };
+      added[step.id] = {
+        ...seed,
+        flow: v?.flow ?? DEFAULT_WATER_FLOW,
+        touched: false,
+        seed,
+      };
+    }
+    setWaterDrafts({ ...have, ...added });
   });
 
   /** The target we intend to stop at — zero when auto-stop is off, which the
@@ -880,6 +923,67 @@ export const RecipeBrewScreen: Component<RecipeBrewScreenProps> = (p) => {
     });
   };
 
+  // ── Keeping this shot's changes ──
+  /** The recipe with the values this shot was brewed with. Only what the user
+   *  picked counts: values the screen filled in by itself (the profile's
+   *  volume, a water default) and custom steam or flow settings, which belong
+   *  to the pitcher and vessel, leave the recipe's own value in place. */
+  const brewedRecipe = createMemo<Recipe | null>(() => {
+    const base = baseRecipe();
+    const d = draft();
+    if (!base || !d) return null;
+    const autoVolume =
+      d.targetVolumeMl !== undefined &&
+      d.targetVolumeMl === seededVol() &&
+      d.targetVolumeMl !== base.targetVolumeMl;
+    const overrides = { ...base.overrides };
+    for (const [stepId, w] of Object.entries(waterDrafts())) {
+      const patch: WaterConfig = {};
+      if (w.vesselId !== null && w.vesselId !== w.seed.vesselId)
+        patch.vesselId = w.vesselId;
+      if (w.volumeMl !== w.seed.volumeMl) patch.volumeMl = w.volumeMl;
+      if (w.tempC !== w.seed.tempC) patch.tempC = w.tempC;
+      if (Object.keys(patch).length > 0)
+        overrides[stepId] = { ...overrides[stepId], ...patch };
+    }
+    return {
+      ...base,
+      profileId: d.profileId,
+      beanId: d.beanId,
+      doseGrams: d.doseGrams,
+      grinderSetting: d.grinderSetting,
+      targetYieldGrams: d.targetYieldGrams,
+      targetVolumeMl: autoVolume ? undefined : d.targetVolumeMl,
+      pitcherId: pitcherId() ?? base.pitcherId,
+      overrides,
+    };
+  });
+  const changeCount = createMemo<number>(() => {
+    const base = baseRecipe();
+    const brewed = brewedRecipe();
+    return base && brewed ? recipeChanges(base, brewed).size : 0;
+  });
+  const [changesOpen, setChangesOpen] = createSignal(false);
+
+  /** Carry on from the recipe just saved: it is what "Brew again" runs, and
+   *  what later changes are measured against. */
+  const adoptRecipe = (r: Recipe) =>
+    batch(() => {
+      setSavedRecipe(r);
+      patchDraft({
+        profileId: r.profileId,
+        beanId: r.beanId,
+        doseGrams: r.doseGrams,
+        grinderSetting: r.grinderSetting,
+        targetYieldGrams: r.targetYieldGrams,
+        // Blank means "the profile's own volume", which prep shows.
+        targetVolumeMl: r.targetVolumeMl ?? seededVol() ?? undefined,
+      });
+      if (r.pitcherId === undefined) setPitcherId(null);
+      else if (r.pitcherId !== pitcherId()) selectPitcher(r.pitcherId);
+      setWaterDrafts({}); // re-seeds from the saved recipe
+    });
+
   const resetForBrewAgain = () => {
     setStatuses(Array.from({ length: steps().length }, () => 'pending'));
   };
@@ -906,13 +1010,41 @@ export const RecipeBrewScreen: Component<RecipeBrewScreenProps> = (p) => {
               aria-live="polite"
             >
               <Switch>
-                <Match when={postBrewSaveState() === 'saving'}>Saving…</Match>
-                <Match when={postBrewSaveState() === 'saved'}>Saved ✓</Match>
+                <Match when={postBrewSaveState() === 'saving'}>
+                  Saving shot…
+                </Match>
+                <Match when={postBrewSaveState() === 'saved'}>
+                  Shot saved ✓
+                </Match>
                 <Match when={postBrewSaveState() === 'error'}>
-                  Couldn’t save
+                  Couldn’t save shot
                 </Match>
               </Switch>
             </span>
+            {/* An ad-hoc Explore brew has no recipe to save to. */}
+            <Show when={!p.bundleOverride}>
+              <button
+                type="button"
+                class="btn recipe-changes-btn"
+                data-testid="recipe-changes-button"
+                disabled={changeCount() === 0}
+                aria-haspopup="dialog"
+                onClick={() => setChangesOpen(true)}
+              >
+                Recipe changes
+                <Show when={changeCount() > 0}>
+                  <span
+                    class="recipe-changes-btn__count"
+                    data-testid="recipe-changes-count"
+                  >
+                    {changeCount()}
+                  </span>
+                </Show>
+                <span class="recipe-changes-btn__chevron" aria-hidden="true">
+                  ›
+                </span>
+              </button>
+            </Show>
           </Show>
         }
       />
@@ -992,6 +1124,7 @@ export const RecipeBrewScreen: Component<RecipeBrewScreenProps> = (p) => {
                 loadProfiles={p.loadProfiles}
                 bean={() => bean() ?? null}
                 beanLoading={() => bean.loading}
+                onBeansChanged={() => void refetchBean()}
                 loadBeans={p.loadBeans}
                 pitchers={() => pitchers() ?? []}
                 pitchersLoading={() => pitchers.loading}
@@ -1064,6 +1197,19 @@ export const RecipeBrewScreen: Component<RecipeBrewScreenProps> = (p) => {
           </Show>
         </Match>
       </Switch>
+
+      <Show when={changesOpen()}>
+        <RecipeChangesDrawer
+          original={baseRecipe()!}
+          brewed={brewedRecipe()!}
+          onSaved={adoptRecipe}
+          onClose={() => setChangesOpen(false)}
+          loadProfiles={p.loadProfiles}
+          loadProfileById={p.loadProfileById}
+          loadBeans={p.loadBeans}
+          loadBeanById={p.loadBeanById}
+        />
+      </Show>
     </main>
   );
 };
@@ -1208,6 +1354,8 @@ const PrepCard: Component<{
   loadProfiles?: () => Promise<ProfileRecord[]>;
   bean: Accessor<Bean | null>;
   beanLoading: Accessor<boolean>;
+  /** Beans were edited from the picker — re-resolve the selected one. */
+  onBeansChanged: () => void;
   loadBeans?: () => Promise<Bean[]>;
   pitchers: Accessor<Pitcher[]>;
   pitchersLoading: Accessor<boolean>;
@@ -1261,6 +1409,7 @@ const PrepCard: Component<{
             loadProfiles={p.loadProfiles}
             bean={p.bean}
             beanLoading={p.beanLoading}
+            onBeansChanged={p.onBeansChanged}
             loadBeans={p.loadBeans}
           />
         </Match>
@@ -1440,6 +1589,8 @@ const BrewPrep: Component<{
   loadProfiles?: () => Promise<ProfileRecord[]>;
   bean: Accessor<Bean | null>;
   beanLoading: Accessor<boolean>;
+  /** Beans were edited from the picker — re-resolve the selected one. */
+  onBeansChanged: () => void;
   loadBeans?: () => Promise<Bean[]>;
 }> = (p) => {
   const profile = (): ProfileRecord | null => p.profile();
@@ -1648,20 +1799,16 @@ const BrewPrep: Component<{
           />
         </PickerDialog>
 
-        <PickerDialog
-          open={beanDialogOpen()}
+        <BeanPickerDialog
+          open={beanDialogOpen}
           onClose={() => setBeanDialogOpen(false)}
-          title="Choose a bean"
           description="Sets the coffee recorded for this shot."
           testId="prep-card-bean-dialog"
-        >
-          <BeanPicker
-            selectedId={p.draft()?.beanId}
-            onSelect={handleBeanSelect}
-            onCancel={() => setBeanDialogOpen(false)}
-            loadBeans={p.loadBeans}
-          />
-        </PickerDialog>
+          selectedId={() => p.draft()?.beanId}
+          onSelect={handleBeanSelect}
+          onBeansChanged={p.onBeansChanged}
+          loadBeans={p.loadBeans}
+        />
 
       </div>
 
@@ -2332,6 +2479,13 @@ const PostBrewView: Component<{
     scheduleSave();
   };
 
+  const handleBeanRenamed = (b: Bean): void => {
+    beanTouched = true;
+    setCoffeeName(b.name);
+    setCoffeeRoaster(b.roaster);
+    scheduleSave();
+  };
+
   // Persist target: the *real* gateway id, and only once the gateway record
   // is the one on screen. While the optimistic record shows, summary() may
   // still point at the PREVIOUS shot — saving then would annotate the wrong
@@ -2473,6 +2627,13 @@ const PostBrewView: Component<{
       onClose={() => setBeanPickerOpen(false)}
       selectedId={beanId}
       onSelect={(id) => void handleBeanSelect(id)}
+      onBeansChanged={({ before, after }) => {
+        // Renamed in the drawer: the shot stores the name, so update it too.
+        if (!before || !after) return;
+        if (before.name === after.name && before.roaster === after.roaster)
+          return;
+        handleBeanRenamed(after);
+      }}
       loadBeans={p.loadBeans}
       testId="post-brew-bean-dialog"
     />

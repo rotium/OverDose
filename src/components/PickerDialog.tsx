@@ -50,6 +50,11 @@ export interface PickerDialogProps {
   /** Optional max-width override. Defaults to ~720px for simple pickers;
    *  master-detail pickers pass a wider value. */
   maxWidthPx?: number;
+  /** Fixed height (capped to the screen), for content whose length changes
+   *  while the dialog is open. Defaults to hugging the content. */
+  heightPx?: number;
+  /** Another layer is open on top and handles Escape itself. */
+  covered?: boolean;
   /** When true, clicking the backdrop calls `onClose`. Defaults to
    *  `false` — pickers used for committing a choice (Recipe profile,
    *  future Bean/Grinder) require an explicit Cancel / × so a stray
@@ -106,7 +111,7 @@ export const PickerDialog: Component<PickerDialogProps> = (p) => {
   // sheet's close-on-Escape) from also firing. Without this the Escape
   // press would close both the picker and the editor that opened it.
   const onKey = (e: KeyboardEvent) => {
-    if (e.key === 'Escape' && p.open) {
+    if (e.key === 'Escape' && p.open && !p.covered) {
       e.preventDefault();
       e.stopImmediatePropagation();
       p.onClose();
@@ -148,7 +153,10 @@ export const PickerDialog: Component<PickerDialogProps> = (p) => {
           role="dialog"
           aria-modal="true"
           aria-label={p.title}
-          style={p.maxWidthPx ? { 'max-width': `${p.maxWidthPx}px` } : undefined}
+          style={{
+            'max-width': p.maxWidthPx ? `${p.maxWidthPx}px` : undefined,
+            height: p.heightPx ? `${p.heightPx}px` : undefined,
+          }}
         >
           <Show when={!p.headless}>
           <header class="picker-dialog__header">

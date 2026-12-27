@@ -1,7 +1,4 @@
 import { Show, type Accessor, type Component } from 'solid-js';
-import type { Bean } from '../api';
-import { PickerDialog } from './PickerDialog';
-import { BeanPicker } from './settings/sections/library/BeanPicker';
 import { DebouncedNumberField } from './settings/sections/library/DebouncedNumberField';
 
 /**
@@ -115,28 +112,4 @@ export const GrindCard: Component<{
       </span>
     </Show>
   </div>
-);
-
-export const BeanPickerDialog: Component<{
-  open: Accessor<boolean>;
-  onClose: () => void;
-  selectedId: Accessor<string | undefined>;
-  onSelect: (id: string) => void;
-  loadBeans?: () => Promise<Bean[]>;
-  testId: string;
-}> = (p) => (
-  <PickerDialog
-    open={p.open()}
-    onClose={p.onClose}
-    title="Choose a bean"
-    description="Sets the bean recorded for this shot."
-    testId={p.testId}
-  >
-    <BeanPicker
-      selectedId={p.selectedId()}
-      onSelect={p.onSelect}
-      onCancel={p.onClose}
-      loadBeans={p.loadBeans}
-    />
-  </PickerDialog>
 );
